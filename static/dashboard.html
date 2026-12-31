@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مراقبة مين معي؟</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<style>
+html, body { height: auto; }
+body { max-width: 1040px; margin: auto; padding: 32px 20px 60px; }
+h1 { font-size: 30px; margin-bottom: 24px; }
+h2 { font-size: 18px; margin: 34px 0 8px; }
+.top { display: flex; flex-wrap: wrap; gap: 14px 44px; }
+.top b { display: block; font-size: 38px; line-height: 1.2; }
+.top span { color: var(--dim); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 44px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: start; color: var(--dim); font-weight: 400; font-size: 14px; }
+th, td { padding: 9px 0; border-bottom: 1px solid var(--rule); }
+td + td, th + th { text-align: end; }
+.nothing { color: var(--dim); }
+</style>
+</head>
+<body>
+<h1>المراقبة</h1>
+<div class="top" id="top"></div>
+<div class="columns" id="tables"></div>
+<script type="module">
+const AGENTS = { planner: "المخطط", caller: "المتصل", watcher: "المراقب", reviewer: "المراجع", operator: "المنفذ",
+  player: "لاعب محاكى", evaluator: "المقيّم", tts: "نطق الصوت", stt: "فهم الصوت", wait: "انتظار اللاعب" };
+const $ = (id) => document.getElementById(id);
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} ث`;
+const number = (n) => n.toLocaleString("en-US");
+
+function cell(tag, text) {
+  return Object.assign(document.createElement(tag), { textContent: text });
+}
+function table(title, heads, rows) {
+  const section = document.createElement("section");
+  section.append(cell("h2", title));
+  if (!rows.length) {
+    section.append(Object.assign(cell("p", "ما فيه بيانات."), { className: "nothing" }));
+  } else {
+    const body = document.createElement("table");
+    for (const [tag, row] of [["th", heads], ...rows.map((r) => ["td", r])]) {
+      const line = document.createElement("tr");
+      line.append(...row.map((text) => cell(tag, text)));
+      body.append(line);
+    }
+    section.append(body);
+  }
+  $("tables").append(section);
+}
+
+const response = await fetch("/api/metrics");
+if (!response.ok) $("top").textContent = "هذي الصفحة تفتح من جهاز السيرفر فقط.";
+else {
+  const data = await response.json();
+  const wait = data.speed.wait;
+  const rated = Object.values(data.ratings).reduce((a, b) => a + b, 0);
+  for (const [value, label] of [
+    [data.calls, "مكالمة مكتملة"],
+    [data.scams ? `${data.fooled} من ${data.scams}` : "-", "انخدعوا بالنصاب"],
+    [rated ? `${data.ratings.real || 0} من ${rated}` : "-", "حسوها حقيقية"],
+    [wait ? seconds(wait.median) : "-", "انتظار الرد، الوسيط"],
+  ]) {
+    const box = document.createElement("div");
+    box.append(cell("b", value), cell("span", label));
+    $("top").append(box);
+  }
+  table("السرعة", ["", "الوسيط", "أبطأ 5%"], Object.entries(data.speed).map(([k, v]) => [AGENTS[k] || k, seconds(v.median), seconds(v.p95)]));
+  table("استهلاك التوكنز", ["", "طلبات", "داخل", "طالع"], Object.entries(data.tokens).map(([k, v]) => [AGENTS[k] || k, number(v.requests), number(v.input), number(v.output)]));
+  table("النماذج", ["", "ردود"], data.models);
+  table("أدوات MCP", ["", "مرات"], data.tools);
+  table("الحماية", ["", "مرات"], data.blocks);
+  table("الأخطاء", ["", "مرات"], data.errors);
+}
+</script>
+</body>
+</html>
