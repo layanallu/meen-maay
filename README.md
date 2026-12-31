@@ -390,6 +390,6 @@ meen-maay/
 
 All organizations, people and numbers are fictional. The app never places real phone calls.
 
-Final project for **Advanced Agentic AI Systems Engineering**, SDAIA Academy.
+Final project for **Advanced Agentic AI Systems Engineering**, [SDAIA Academy](https://github.com/SDAIAAcademy).
 
 </div>
