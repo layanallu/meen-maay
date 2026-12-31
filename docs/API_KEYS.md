@@ -35,7 +35,14 @@ The project never ships with keys. You use your own, and they stay in a `.env` f
 
 ## 2. Groq
 
-One key covers three things: the Saudi voice (Orpheus), speech recognition (Whisper) and a backup model.
+One key covers three things. The model names are already in the project, so there is nothing to add or download:
+
+| Model on Groq | Used for | Extra step |
+|---|---|---|
+| `canopylabs/orpheus-arabic-saudi` | The Saudi voice | **Accept its terms once**, as shown below |
+| `whisper-large-v3` | Understanding the player's speech | None |
+| `whisper-large-v3-turbo` | Takes over when the first Whisper is slow or over its limit | None |
+| `qwen/qwen3.8-27b` | Backup for the conversation | None |
 
 ### Create the key
 

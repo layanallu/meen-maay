@@ -15,12 +15,6 @@ A multi-agent simulation that trains people to recognise phone scams by living t
 
 </div>
 
-<div dir="rtl">
-
-**بالعربي:** جوال داخل المتصفح يرن عليك، ويرد عليك متصل ذكي بلهجة سعودية. ممكن يكون صادق وممكن يكون نصاب، وأنت تحكم. بعد المكالمة يوريك الجملة اللي تفرق ونصيحة تاخذها معك. كل الجهات خيالية، والتطبيق ما يتصل بأحد.
-
-</div>
-
 ---
 
 ## Project overview
@@ -196,8 +190,7 @@ flowchart LR
 | Speech | Orpheus Arabic Saudi for the voice and Whisper for listening, both on Groq. The browser's own speech as a fallback |
 | Backend | Python, FastAPI, SQLite |
 | Interface | HTML, CSS and JavaScript without a framework, Web Audio, IBM Plex Sans Arabic (OFL) |
-| Quality | pytest, GitHub Actions, Docker |
-| Development | Claude, as a coding assistant |
+| Quality | pytest, Docker |
 
 ---
 
@@ -205,7 +198,7 @@ flowchart LR
 
 [Quick start](#quick-start) covers a normal installation. The details:
 
-**Keys.** `python start.py` guides you, and `python start.py --setup` changes them later. To do it by hand, copy `.env.example` to `.env` and fill it in. Every key is explained in **[docs/API_KEYS.md](docs/API_KEYS.md)**, including the extra step for the Saudi voice.
+**Keys.** `python start.py` guides you, and `python start.py --setup` changes them later. To do it by hand, copy `.env.example` to `.env` and fill it in. Every key is explained in **[docs/API_KEYS.md](docs/API_KEYS.md)**, including the extra step for the Saudi voice: accepting the terms of `canopylabs/orpheus-arabic-saudi` once on Groq.
 
 **Settings in `.env`**
 
@@ -384,6 +377,12 @@ meen-maay/
 - More dialects and scenarios
 - Accounts for a public release
 - Saved graph checkpoints, so restarting the server does not lose a report in progress
+
+---
+
+## Presentation
+
+**[View the project presentation on Canva](https://canva.link/8y9c2k05pwg9eod)**
 
 ---
 
