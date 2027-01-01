@@ -110,9 +110,10 @@ def _load(call_id: str) -> dict:
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health(request: Request) -> dict:
     names = [] if config.DEMO_MODE else config.LLM_CHAIN
     return {"ok": True, "demo": config.DEMO_MODE, "tts": voice.ready("tts"), "stt": voice.ready("stt"),
+            "browserVoice": limits.is_local(request),  # For testing only. Players hear the real voice or read
             "keepDays": config.KEEP_DAYS, "contact": config.CONTACT_EMAIL,
             "providers": [
         {"name": n, "label": config.PROVIDERS[n]["label"], "model": config.PROVIDERS[n]["model"]}
@@ -135,7 +136,6 @@ def _check_day(voiced: bool) -> None:
         raise HTTPException(503, "brain:full", left)
     if voiced and config.VOICED_CALLS_PER_DAY \
             and store.count_since(_midnight(), voiced=True) + _opening["voiced"] >= config.VOICED_CALLS_PER_DAY:
-        # The interface goes on with the browser's voice
         raise HTTPException(503, "voice:limit", left)
 
 

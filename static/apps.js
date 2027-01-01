@@ -201,7 +201,7 @@ export const apps = {
   },
 
   settings() {
-    const { airplane, lowPower, freeVoice, canUseFreeVoice, browserEars, canUseBrowserEars } =
+    const { airplane, lowPower, freeVoice, canUseFreeVoice, testing, browserEars, canUseBrowserEars } =
       this.handlers.modes();
     const plane = switchRow(
       "نمط الطيران",
@@ -232,7 +232,7 @@ export const apps = {
         "div",
         "post",
         plane,
-        free,
+        ...(testing ? [free] : []),
         ...(canUseBrowserEars
           ? [
               switchRow(

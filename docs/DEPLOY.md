@@ -23,7 +23,7 @@ Use a paid Gemini key. Google may use free tier content to improve its products,
 | Setting | Here | Why |
 |---|---|---|
 | `CALLS_PER_DAY` | 60 | Caps the model bill at well under a dollar a day |
-| `VOICED_CALLS_PER_DAY` | 3 | Groq's listed limit for the Saudi voice covers about four long calls a day. Raise it only after Groq raises yours |
+| `VOICED_CALLS_PER_DAY` | 3 | Groq's listed limit for the Saudi voice covers about four long calls a day. Later players are offered to read the caller, never the browser's voice. Raise it only after Groq raises yours |
 | `CALLS_PER_HOUR` | 6 | For each visitor. People on one network share it |
 
 Speech recognition on Groq is limited too. After about 16 calls a day the browser's own recognition takes over, or typing where there is none.

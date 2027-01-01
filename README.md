@@ -187,7 +187,7 @@ flowchart LR
 |---|---|
 | Agents and orchestration | LangGraph, Model Context Protocol (MCP) |
 | Language models | Gemini Flash-Lite, with DeepSeek through OpenRouter, Qwen on Groq and Claude Haiku as interchangeable backups |
-| Speech | Orpheus Arabic Saudi for the voice and Whisper for listening, both on Groq. The browser's own speech as a fallback |
+| Speech | Orpheus Arabic Saudi for the voice and Whisper for listening, both on Groq. The browser's own recognition as a fallback, and its voice for local testing only |
 | Backend | Python, FastAPI, SQLite |
 | Interface | HTML, CSS and JavaScript without a framework, Web Audio, IBM Plex Sans Arabic (OFL) |
 | Quality | pytest, Docker |
@@ -211,7 +211,7 @@ flowchart LR
 | `CALLS_PER_HOUR` | `40` | Calls each visitor may start through a link. The local machine is never limited |
 | `REQUESTS_PER_MINUTE` | `400` | Requests from each visitor through a link |
 | `CALLS_PER_DAY` | `0` | Calls for everyone together, from midnight. `0` means no limit |
-| `VOICED_CALLS_PER_DAY` | `0` | How many of them get the Saudi voice. Later ones use the browser's voice |
+| `VOICED_CALLS_PER_DAY` | `0` | How many of them get the Saudi voice. Later players can read the caller instead |
 | `CLIENT_IP_HEADER` | `x-forwarded-for` | Where the host reports the visitor's address. Name only a header that visitors cannot set |
 | `ADMIN_KEY` | empty | Opens the dashboard from another machine, at `/dashboard.html#key` |
 | `CONTACT_EMAIL` | empty | Shown on the privacy page |
@@ -294,7 +294,7 @@ Pattern matching does not catch every injection, which is why the output filter 
 |---|---|
 | A model is slow, down or out of quota | The next model in the chain answers |
 | No model answers, or no internet | The phone switches off and says why. That call does not count |
-| The voice service stops | The browser's voice takes over. If there is none, the player reads the caller |
+| The voice service stops | The player is offered to read the caller instead. The browser's voice stands in only on the computer running the server, for testing |
 | Speech recognition stops | A smaller Whisper, then the browser's recognition, then typing |
 | The report model fails | A shorter report from the scenario card |
 

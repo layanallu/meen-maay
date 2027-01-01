@@ -140,7 +140,7 @@ async function waitForCall() {
     // Asked once per visit. After that the calls are read, and the voice returns by itself when it loads.
     if (!hasVoice() && !toldNoVoice) {
       toldNoVoice = true;
-      if (!await rescue("voice:none")) return;
+      if (!await rescue(health.browserVoice ? "voice:none" : "voice:down")) return;
     }
   }
   try {
@@ -830,7 +830,7 @@ const phone = new Phone({
   onReturn: () => { if (call?.typing) $("type-input").focus(); },
   toast,
   getCall: () => call,
-  modes: () => ({ airplane, browserEars, canUseBrowserEars: hasBrowserEars, freeVoice, canUseFreeVoice: hasArabicVoice(), lowPower: power.manual || power.silent || power.typing }),
+  modes: () => ({ airplane, browserEars, canUseBrowserEars: hasBrowserEars, freeVoice, canUseFreeVoice: hasArabicVoice(), testing: Boolean(health.browserVoice), lowPower: power.manual || power.silent || power.typing }),
   setMode: (mode, on) => {
     if (mode === "airplane") setAirplane(on);
     if (mode === "lowPower") setLowPower(on);
@@ -1030,7 +1030,7 @@ setInterval(paintClock, 5000);
 show("ask");
 if (dev && !phoneSized.matches) showStage(true);
 const loading = api("/health").catch(() => ({}));
-booted = Promise.all([loading, voicesReady()]).then(([state]) => setCloud(state));
+booted = loading.then((state) => { setCloud(state); return voicesReady(); });
 await booted;
 const health = await loading;
 if (health.keepDays) $("consent-days").textContent = ` تنحذف بعد ${health.keepDays} أيام.`;

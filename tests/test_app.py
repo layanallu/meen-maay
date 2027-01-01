@@ -2040,3 +2040,9 @@ THANKFUL = {"turns": [{"who": "caller", "text": "ألو"}, {"who": "player", "te
 def test_a_lone_thanks_does_not_cut_a_scam_short(ask, more, text, meaning, closing):
     state = THANKFUL | {"card": {"ask": ask, "legit": False, "moves": []}} | more
     assert director.direct(state, text, False, meaning)["closing"] == closing
+
+
+def test_players_through_a_link_never_get_the_browser_voice(client):
+    assert client.get("/api/health").json()["browserVoice"] is True
+    for header in ("x-forwarded-for", "cf-connecting-ip"):
+        assert client.get("/api/health", headers={header: "203.0.113.9"}).json()["browserVoice"] is False

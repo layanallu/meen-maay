@@ -53,7 +53,7 @@ CALLS_PER_HOUR = int(os.getenv("CALLS_PER_HOUR", "40"))
 REQUESTS_PER_MINUTE = int(os.getenv("REQUESTS_PER_MINUTE", "400"))
 # Limits for everyone together, counted from midnight. They protect the quota and the bill. 0 means no limit.
 CALLS_PER_DAY = int(os.getenv("CALLS_PER_DAY", "0"))
-VOICED_CALLS_PER_DAY = int(os.getenv("VOICED_CALLS_PER_DAY", "0"))  # Calls with the cloud voice. Later ones use the browser's
+VOICED_CALLS_PER_DAY = int(os.getenv("VOICED_CALLS_PER_DAY", "0"))  # Calls with the cloud voice
 # The header in which the nearest proxy reports the visitor's address. Name only one that visitors cannot set themselves.
 CLIENT_IP_HEADER = os.getenv("CLIENT_IP_HEADER", "x-forwarded-for").strip().lower()
 # Opens the dashboard from another machine, at /dashboard.html#key. Empty keeps it on the server's own machine.
