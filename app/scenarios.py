@@ -14,6 +14,18 @@ REQUIRED = {
 ASKS = {"code", "id", "money", "none"}
 OPENINGS = ["السلام عليكم، {name} معي؟", "ألو، السلام عليكم. {name}؟", "مرحبا، معي {name}؟", "هلا، {name}؟"]
 
+# One small thing that happens on the caller's side. Honest callers and scammers share the list, so it is never a clue.
+TWISTS = [
+    "زميلك يكلمك مرة وأنت على الخط، فتقول «لحظة» وترجع له.",
+    "عندك إزعاج حولك، فتعتذر عنه مرة.",
+    "تلخبط في كلمة عن موضوعك، وتصححها على طول.",
+    "تعبان من كثر المكالمات اليوم، ويبان عليك مرة.",
+    "رايق اليوم، وممكن تعلق بكلمة خفيفة على شي يقوله.",
+    "الخط ضعيف عندك، فتتأكد مرة إنه يسمعك.",
+    "تسكت شوي تدور المعلومة، وتقول «خلني أشوف».",
+    "توك ماسك الشغل من فترة قصيرة، وتتأكد من كلامك مرة.",
+]
+
 
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 
@@ -100,6 +112,7 @@ def cast(card_id: str, player_name: str) -> dict:
         **_fill({k: v for k, v in card.items() if k not in {"callers", "notice", "persona"}}, slots),
         "caller": caller["name"], "gender": caller["gender"],
         "persona": random.choice(card["persona"]),
+        "twist": random.choice(TWISTS),
         "opening": _fill(random.choice(OPENINGS), slots),
         "code": slots.get("code"), "bill": slots.get("bill"),
         "notices": notices, "numbers":ids, "records":{card["topic"]:public, decoy:other},

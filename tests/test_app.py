@@ -1,5 +1,6 @@
 """Normal flow, invalid input, failure cases and security attacks. No network or paid calls."""
 
+import random
 import re
 import json
 import time
@@ -363,10 +364,19 @@ def test_every_scripted_line_passes_the_filter():
 
 # --- Variety and logs ---------------------------------------------------------
 
-def test_every_topic_has_three_honest_and_four_scam_stories():
+def test_every_topic_has_as_many_honest_stories_as_scams():
     for topic in scenarios.topics():
         truths = [c["legit"] for c in scenarios.load_all().values() if c["topic"] == topic]
-        assert (truths.count(True), truths.count(False)) == (3, 4), topic
+        assert (truths.count(True), truths.count(False)) == (4, 4), topic
+
+
+def test_a_small_surprise_never_reveals_who_is_honest():
+    random.seed(7)
+    seen = {legit: {scenarios.cast(card_id, "سارة")["twist"] for _ in range(60)}
+            for card_id, legit in (("bank_scam", False), ("bank_real", True))}
+    assert seen[True] == seen[False] == set(scenarios.TWISTS)
+    scene = scenarios.cast("bank_scam", "سارة")
+    assert scene["twist"] in agents._caller_prompt({"name": "سارة", "tactic": "urgency"}, scene)
 
 
 def test_casting_changes_details_and_fills_every_slot():
@@ -1018,7 +1028,7 @@ def test_everyday_yes_is_allowed_but_the_platform_is_not():
 
 
 def test_store_apps_agree_with_the_story():
-    for card_id, app_key in [("delivery_fees", "shop"), ("sale_verify", "market"), ("rent_viewing", "homes")]:
+    for card_id, app_key in [("delivery_fees", "shop"), ("sale_verify", "market"), ("rent_key", "homes")]:
         card = scenarios.cast(card_id, "سارة")
         assert phone.build("سارة", card)[app_key] == card["evidence"] and "{" not in card["evidence"]
     assert "عرض" in phone.build("سارة", scenarios.cast("telecom_real", "سارة"))["telecom"]["note"]
@@ -1581,7 +1591,7 @@ def test_second_unclear_reply_gets_different_words(client, monkeypatch):
         prompts.append(messages[0]["content"])
         return next(lines)
 
-    force(monkeypatch, "bank_points")
+    force(monkeypatch, "bank_double")
     live(monkeypatch, chat)
     call = begin(client)
 

@@ -176,6 +176,7 @@ def _caller_prompt(state: dict, card: dict) -> str:
         "اللي تعرفه:\n" + "\n".join(f"- {f}" for f in card["facts"]) + "\n\n"
         "تفاصيل عادية عنك. لا تذكرها من نفسك، قلها إذا انسألت:\n"
         + "\n".join(f"- {b}" for b in card["background"]) + "\n\n"
+        + (f"اليوم بالذات: {card['twist']} مرة وحدة وقت ما يناسب، ولا تبني عليها موضوع.\n\n" if card.get("twist") else "") +
         "كيف تتصرف:\n" + "\n".join(f"- {m}" for m in card["moves"]) + "\n\n"
         + ("مثال على نبرتك، لا تنسخه:\n" + "\n".join(f"- {s}" for s in card["fallback"][:3]) + "\n\n" if early else "") +
         "المكالمة بدأت بسؤالك عن اسمه. أي رد منه معناه إنه هو، حتى لو الاسم طلع غلط من الخط. "

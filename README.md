@@ -361,7 +361,7 @@ meen-maay/
 │   ├── setup.py          Guided key setup
 │   ├── check.py          Model and voice check
 │   └── evaluate.py       Simulated players and attacks
-├── scenarios/            42 stories: 3 honest and 4 scams for each of 6 topics
+├── scenarios/            48 stories: 4 honest and 4 scams for each of 6 topics
 ├── knowledge/            Awareness notes
 ├── static/               The phone interface and the dashboard
 ├── tests/                Automated tests

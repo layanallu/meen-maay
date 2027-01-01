@@ -56,7 +56,7 @@ def test_a_code_changes_the_app_it_is_about(key):
 
 
 @pytest.mark.parametrize("key,line,app",[
-    ("job_scam","عطني رقم الهوية عشان العقد","files"),("job_scam","وش الآيبان حقك؟","bank"),("telecom_prize","رقم حسابك بس","bank"),
+    ("job_scam","عطني رقم الهوية عشان العقد","files"),("job_scam","وش الآيبان حقك؟","bank"),("telecom_line","رقم حسابك بس","bank"),
     ("job_scam","ما أحتاج هويتك الحين",None),("bank_safe","برسل لك رقم الحساب المؤقت",None),("telecom_debt","بيوصلك رقم الحساب برسالة",None),
     ("rent_real","الهوية تجيبها وقت العقد",None),("bank_scam","عطني الرمز",None)])
 def test_only_a_caller_after_the_id_opens_it(key,line,app):
