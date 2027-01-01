@@ -210,7 +210,12 @@ flowchart LR
 | `DEMO_MODE` | `0` | `1` runs with written lines and no keys |
 | `CALLS_PER_HOUR` | `40` | Calls each visitor may start through a link. The local machine is never limited |
 | `REQUESTS_PER_MINUTE` | `400` | Requests from each visitor through a link |
-| `KEEP_DAYS` | `0` | Deletes older calls and logs at startup. `0` keeps everything |
+| `CALLS_PER_DAY` | `0` | Calls for everyone together, from midnight. `0` means no limit |
+| `VOICED_CALLS_PER_DAY` | `0` | How many of them get the Saudi voice. Later ones use the browser's voice |
+| `CLIENT_IP_HEADER` | `x-forwarded-for` | Where the host reports the visitor's address. Name only a header that visitors cannot set |
+| `ADMIN_KEY` | empty | Opens the dashboard from another machine, at `/dashboard.html#key` |
+| `CONTACT_EMAIL` | empty | Shown on the privacy page |
+| `KEEP_DAYS` | `0` | Deletes older calls, logs and voice files, at startup and every six hours. `0` keeps everything |
 
 ---
 
@@ -237,7 +242,7 @@ docker build -t meen-maay .
 docker run --env-file .env -p 8000:8000 meen-maay
 ```
 
-The dashboard is closed inside a container, because it only opens for the machine running the server.
+Inside a container, the dashboard opens only with `ADMIN_KEY`. To publish the app on a fixed link, see **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 </details>
 
@@ -266,13 +271,13 @@ Scan the QR code with the phone and allow the microphone. Browsers allow the mic
 | Output filter | No links, no real institutions, no leaving the role. An honest caller who asks for a code, ID, IBAN or transfer is stopped and answers again |
 | Tool permissions | Each agent can call only its own tools, and never sees or chooses a call id |
 | Hidden truth | The answer stays on the server until the player decides |
-| Visitor limits | Players who arrive through a link get a limited number of calls and requests. Pages carry security headers |
+| Visitor limits | Players who arrive through a link get a limited number of calls and requests, and everyone together has a daily limit. Pages carry security headers |
 
 Codes and account numbers come from templates, not from a model, and none of them is valid in real life. The first screen says that this is a simulation and asks the player not to use their own numbers.
 
 Pattern matching does not catch every injection, which is why the output filter checks the caller's line as well.
 
-**Privacy.** Speech is sent to Groq for transcription and is not saved by this app. When Groq is off, the browser may send audio to its own vendor. Free tiers may use what they receive. Player names stay in the local logs, so ask before sharing someone else's. Set `KEEP_DAYS` to delete old calls and logs when the server starts.
+**Privacy.** Before the microphone opens, the player is told where the voice and words go, and agrees. The details are on `/privacy.html`. Speech is sent to Groq for transcription and is not saved by this app. When Groq is off, the browser may send audio to its own vendor. Free tiers may use what they receive. Player names stay in the local logs, so ask before sharing someone else's. Set `KEEP_DAYS` to delete old calls, logs and voice files.
 
 ---
 
@@ -298,7 +303,7 @@ Pattern matching does not catch every injection, which is why the output filter 
 ## Testing and results
 
 ```bash
-python -m pytest -q                # 601 automated tests
+python -m pytest -q                # 621 automated tests
 python -m app.evaluate attack      # 12 attacks on the caller
 python -m app.evaluate understand  # does the model understand replies it has never seen?
 python -m app.evaluate talk 12     # simulated players call, code and a judge look for defects
@@ -364,6 +369,8 @@ meen-maay/
 ├── topics.json           Details shared by each topic
 ├── phone.json            Messages, photos and notes on the phone
 ├── providers.json        Model providers
+├── render.yaml           Public hosting on Render
+├── serve.sh              Starts the server in a container
 └── Dockerfile
 ```
 

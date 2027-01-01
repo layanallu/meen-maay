@@ -245,6 +245,13 @@ async def speak(call_id: str, text: str, voice: str) -> bytes:
     return audio
 
 
+def forget(days: int) -> None:
+    """Delete saved voice files older than this many days. Their lines may hold a player's name."""
+    for path in (config.DB_PATH.parent / "voice").glob("*.wav"):
+        if path.stat().st_mtime < time.time() - days * 86400:
+            path.unlink(missing_ok=True)
+
+
 def _read(data: dict) -> tuple[str, float | None, float]:
     """Text, confidence, and how silent the clip sounds."""
     segments = data.get("segments") or []
@@ -288,6 +295,6 @@ async def transcribe(call_id: str, audio: bytes, mime: str, context: str = "") -
     # alone prove nothing: the clip must sound empty too.
     echo = "باللهجة السعودية" in text or (silence > 0.5 and len(text) > 12 and text.strip(" .؟") in guards.normalize(f"{DIALECT} {context}"))
     if not text or (confidence or 1) < LOST or silence > 0.92 or echo or PHANTOM_RE.search(text):
-        store.log(call_id, "voice", "unclear", 0, {"text": guards.mask_pii(text)[0][:80] or "صمت"})
+        store.log(call_id, "voice", "unclear", 0, {"text": re.sub(r"\d{3,}", guards.PART, guards.mask_pii(text)[0])[:80] or "صمت"})
         return "", None
     return text[:config.MAX_TEXT], confidence

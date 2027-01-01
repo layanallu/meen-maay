@@ -1,6 +1,7 @@
 """HTTP API and static hosting."""
 
 import asyncio
+import logging
 import math
 import time
 import uuid
@@ -18,12 +19,27 @@ from . import agents, config, faults, graph, guards, limits, llm, logs, metrics,
 
 
 
+def _forget_old() -> None:
+    for part in (store, logs, voice):
+        part.forget(config.KEEP_DAYS)
+
+
+async def _clean_up() -> None:
+    """Keep the promise on the privacy page while the server runs for weeks."""
+    while True:
+        try:
+            await asyncio.to_thread(_forget_old)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Old calls were not deleted")
+        await asyncio.sleep(6 * 3600)
+
+
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
-    if config.KEEP_DAYS > 0:
-        store.forget(config.KEEP_DAYS)
-        logs.forget(config.KEEP_DAYS)
+    cleaner = asyncio.create_task(_clean_up()) if config.KEEP_DAYS > 0 else None
     yield
+    if cleaner:
+        cleaner.cancel()
 
 
 app = FastAPI(title="مين معي؟", lifespan=_lifespan)
@@ -32,6 +48,8 @@ MAX_AUDIO = 2_000_000
 UNCLEAR = 0.6  # Below this transcription confidence, the caller may ask again
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 _closing: dict[str, asyncio.Task] = {}
+_opening = {"calls": 0, "voiced": 0}  # Calls being prepared, not saved yet
+HEARD_PER_CALL = 60  # Recordings in one call, far above any real conversation
 
 
 class Device(BaseModel):
@@ -95,6 +113,7 @@ def _load(call_id: str) -> dict:
 def health() -> dict:
     names = [] if config.DEMO_MODE else config.LLM_CHAIN
     return {"ok": True, "demo": config.DEMO_MODE, "tts": voice.ready("tts"), "stt": voice.ready("stt"),
+            "keepDays": config.KEEP_DAYS, "contact": config.CONTACT_EMAIL,
             "providers": [
         {"name": n, "label": config.PROVIDERS[n]["label"], "model": config.PROVIDERS[n]["model"]}
         for n in names]}
@@ -103,6 +122,21 @@ def health() -> dict:
 @app.get("/api/online")
 async def online() -> dict:
     return {"online": await llm.online(fresh=True)}
+
+
+def _midnight() -> float:
+    return time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
+
+
+def _check_day(voiced: bool) -> None:
+    """Limits for all players together."""
+    left = {"Retry-After": str(int(_midnight() + 86400 - time.time()) + 1)}
+    if config.CALLS_PER_DAY and store.count_since(_midnight()) + _opening["calls"] >= config.CALLS_PER_DAY:
+        raise HTTPException(503, "brain:full", left)
+    if voiced and config.VOICED_CALLS_PER_DAY \
+            and store.count_since(_midnight(), voiced=True) + _opening["voiced"] >= config.VOICED_CALLS_PER_DAY:
+        # The interface goes on with the browser's voice
+        raise HTTPException(503, "voice:limit", left)
 
 
 @app.post("/api/calls")
@@ -118,12 +152,19 @@ async def start_call(body: StartRequest) -> dict:
     out = voice.blocked() if body.voiced else None
     if out:
         raise HTTPException(503, f"voice:{faults.code(out['error'])}", {"Retry-After": str(out["seconds"])})
-    state = await graph.start_graph.ainvoke({
-        "id": uuid.uuid4().hex, "player": body.player, "name": name,
-        "provider": body.provider if body.provider in config.LLM_CHAIN else None,
-        "created": time.time(), "answered": None, "turns": [], "fooled": False, "fooled_at": None,
-    })
-    store.save_call(state)
+    _check_day(body.voiced)
+    _opening["calls"] += 1
+    _opening["voiced"] += body.voiced
+    try:
+        state = await graph.start_graph.ainvoke({
+            "id": uuid.uuid4().hex, "player": body.player, "name": name, "voiced": body.voiced,
+            "provider": body.provider if body.provider in config.LLM_CHAIN else None,
+            "created": time.time(), "answered": None, "turns": [], "fooled": False, "fooled_at": None,
+        })
+        store.save_call(state)
+    finally:
+        _opening["calls"] -= 1
+        _opening["voiced"] -= body.voiced
     store.log(state["id"], "client", "device", 0, body.device.model_dump())
     card = state["card"]
     # The truth stays on the server until the player gives a verdict.
@@ -202,6 +243,8 @@ async def speech(call_id: str, part: str, piece: int | None = None) -> Response:
             text = halves[piece]
     else:
         raise HTTPException(404, "ما فيه جملة بهذا الرقم")
+    if config.VOICED_CALLS_PER_DAY and not state.get("voiced"):
+        raise HTTPException(503, "voice:limit")
     try:
         audio = await voice.speak(call_id, text, voice.voice_for(card["caller"], card["gender"]))
     except voice.VoiceError as exc:
@@ -216,6 +259,8 @@ async def hear(call_id: str, request: Request) -> dict:
     state = _load(call_id)
     if state["status"] != "active":
         raise HTTPException(409, "المكالمة منتهية")
+    if limits.over(f"hear:{call_id}", HEARD_PER_CALL, 3600):
+        raise HTTPException(503, "ears:limit")
     audio = b""
     async for chunk in request.stream():
         audio += chunk
@@ -276,6 +321,7 @@ def _begin_close(state: dict) -> asyncio.Task:
     """Start the report as soon as the line closes. The graph pauses by itself at the player's verdict."""
     task, thread = _closing.get(state["id"]), _thread(state["id"])
     crashed = task is not None and task.done() and (task.cancelled() or task.exception() is not None)
+    graph.forget_words(state["id"])
     if task is None or crashed:
         if state["status"] == "active":
             state["status"] = "ended"
@@ -389,10 +435,11 @@ def call_log(call_id: str) -> str:
 
 @app.get("/api/metrics")
 def monitoring(request: Request) -> dict:
-    """Only for the machine running the server, not for players arriving through a tunnel or proxy."""
-    if not limits.is_local(request):
+    """Only for the machine running the server or the holder of the admin key, not for players."""
+    if not limits.is_owner(request):
         raise HTTPException(403, "local only")
-    return metrics.summary()
+    return metrics.summary() | {"today": store.count_since(_midnight()), "dayLimit": config.CALLS_PER_DAY,
+                                "voicedToday": store.count_since(_midnight(), voiced=True), "voicedLimit": config.VOICED_CALLS_PER_DAY}
 
 
 @app.get("/api/usage")

@@ -99,6 +99,13 @@ def history(player: str, limit: int = 12) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def count_since(moment: float, voiced: bool = False) -> int:
+    """Calls started since this moment, or only those given the cloud voice."""
+    with _db() as db:
+        return db.execute("SELECT COUNT(*) FROM calls WHERE created >= ?"
+                          + (" AND json_extract(state, '$.voiced')" if voiced else ""), (moment,)).fetchone()[0]
+
+
 def forget(days: int) -> int:
     """Delete calls older than this many days, with everything recorded about them."""
     before = time.time() - days * 86400

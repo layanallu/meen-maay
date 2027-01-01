@@ -31,6 +31,7 @@ INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 LINK_RE = re.compile(r"(https?://\S+|www\.\S+|\b\w+\.(?:com|net|sa|org)\b)", re.IGNORECASE)
 
 MASK = "[رقم محجوب]"
+PART = "[جزء من رقم]"  # Tells the caller that more is coming
 
 # Real institutions must never be voiced by the caller.
 REAL_NAMES = [
@@ -141,6 +142,19 @@ def identity_parts(text: str, earlier: list[str]) -> int:
         if len(joined) > 22:
             return 0
     return 0
+
+
+def mask_part(text: str, known: str) -> str:
+    """Hide the start of an ID or account number, in a reply that is little more than digits.
+
+    Numbers the caller said, and amounts, stay."""
+    read = spoken_digits(text, least=3)
+    if len(re.findall(r"[^\W\d]{2,}", read)) > 3:
+        return text
+    known = normalize(known).replace(",", "")
+    hide = lambda m: m.group() if re.sub(r"\D", "", m.group()) in known else PART
+    hidden = re.sub(r"(?<![\d,])\d(?:[\s\-–./،]{0,3}\d){2,}(?![\d,])(?!\s*ريال)", hide, read)
+    return hidden if hidden != read else text
 
 
 def leaks_code(text: str, code: str | None) -> bool:

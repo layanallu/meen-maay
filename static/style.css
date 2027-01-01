@@ -496,6 +496,10 @@ blockquote { font-size: 19px; font-weight: 500; margin: 2px 0 6px; }
 .power-card button { display: block; width: 100%; min-height: 52px; padding: 11px 18px; border-top: 1px solid rgb(255 255 255 / .1); font-size: 17px; }
 .power-yes { color: #ffd34d; font-weight: 700; }
 .power-yes small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; line-height: 1.55; color: #b9b2ca; }
+.power-card a, .fine a { text-decoration: underline; text-underline-offset: 4px; }
+.consent .power-card { max-width: 340px; max-height: 100%; overflow-y: auto; }
+.consent ul { margin: 10px 0 12px; padding: 0 38px 0 22px; list-style: disc; text-align: start; font-size: 15px; line-height: 1.7; color: #cfc8df; }
+.consent li { margin-bottom: 8px; }
 .low-power #battery { fill: #ffd34d; }
 .plane { display: none; fill: currentColor; }
 .airplane .plane { display: block; }

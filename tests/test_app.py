@@ -2,6 +2,7 @@
 
 import re
 import json
+import time
 
 import httpx
 import pytest
@@ -1935,3 +1936,107 @@ def test_he_answers_a_refusal_in_his_own_words(client, monkeypatch, second, hear
     call = begin(client)
     say(client, call, "إيه معك")
     assert say(client, call, "لا خلاص، بشترك مع شركة ثانية").json()["line"] == heard
+
+
+# --- Ready for a public link --------------------------------------------------------
+
+AWAY = {"x-forwarded-for": "203.0.113.50"}
+
+
+def test_an_invented_address_header_does_not_open_a_new_allowance(client, monkeypatch):
+    monkeypatch.setattr(config, "CALLS_PER_HOUR", 1)
+    body, address = {"player": "header-player", "name": "نورة"}, {"x-forwarded-for": "203.0.113.51"}
+    assert client.post("/api/calls", json=body, headers=address).status_code == 200
+    assert client.post("/api/calls", json=body, headers=address | {"cf-connecting-ip": "9.9.9.9"}).status_code == 429
+    monkeypatch.setattr(config, "CLIENT_IP_HEADER", "cf-connecting-ip")
+    assert client.post("/api/calls", json=body, headers=address | {"cf-connecting-ip": "203.0.113.52"}).status_code == 200
+    assert client.post("/api/calls", json=body, headers={"x-forwarded-for": "1.2.3.4", "cf-connecting-ip": "203.0.113.52"}).status_code == 429
+
+
+def test_everyone_together_has_a_daily_limit(client, monkeypatch):
+    monkeypatch.setattr(config, "CALLS_PER_DAY", 2)
+    old = begin(client)
+    with store._db() as db:
+        db.execute("UPDATE calls SET created = created - 86400 WHERE id = ?", (old["id"],))
+    begin(client), begin(client)
+    full = client.post("/api/calls", json={"player": PLAYER, "name": "سارة"})
+    assert full.status_code == 503 and full.json()["detail"] == "brain:full" and 0 < int(full.headers["retry-after"]) <= 86401
+
+
+def test_the_cloud_voice_is_kept_for_the_first_calls(client, monkeypatch):
+    monkeypatch.setattr(config, "VOICED_CALLS_PER_DAY", 1)
+    body = {"player": PLAYER, "name": "سارة"}
+    assert client.post("/api/calls", json=body | {"voiced": True}).status_code == 200
+    spent = client.post("/api/calls", json=body | {"voiced": True})
+    assert spent.status_code == 503 and spent.json()["detail"] == "voice:limit"
+    quiet = client.post("/api/calls", json=body).json()
+    assert client.get(f"/api/calls/{quiet['id']}/speech/0").json()["detail"] == "voice:limit"
+
+
+def test_recordings_in_one_call_are_limited(client, monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "HEARD_PER_CALL", 1)
+    url = f"/api/calls/{begin(client)['id']}/hear"
+    assert client.post(url, content=b"x").status_code == 200
+    assert client.post(url, content=b"x").json()["detail"] == "ears:limit"
+
+
+def test_the_dashboard_opens_with_the_admin_key_only(client, monkeypatch):
+    asked = lambda key: client.get("/api/metrics", headers=AWAY | {"x-admin-key": key}).status_code
+    assert asked("") == 403
+    monkeypatch.setattr(config, "ADMIN_KEY", "a-long-secret")
+    assert [asked("a-long-secret"), asked("wrong"), asked("")] == [200, 403, 403]
+
+
+def test_api_docs_are_closed_to_visitors(client):
+    assert [client.get(p, headers=AWAY).status_code for p in ("/docs", "/redoc", "/openapi.json")] == [404] * 3
+    assert client.get("/privacy.html", headers=AWAY).status_code == 200
+
+
+def test_old_voice_files_are_deleted(tmp_path):
+    import os
+    folder = tmp_path / "voice"
+    folder.mkdir()
+    for name, age in (("old.wav", 10), ("new.wav", 1)):
+        (folder / name).write_bytes(b"x")
+        os.utime(folder / name, (time.time() - age * 86400,) * 2)
+    voice.forget(7)
+    assert [p.name for p in folder.iterdir()] == ["new.wav"]
+
+
+@pytest.mark.parametrize("text,hidden", [
+    ("طيب يلا 109", "طيب يلا [جزء من رقم]"), ("109 234", "[جزء من رقم]"), ("واحد صفر تسعة", "[جزء من رقم]"),
+    ("9200 ريال", "9200 ريال"), ("يعني 9200؟", "يعني 9200؟"), ("بعد 3 شهور", "بعد 3 شهور"),
+    ("أنا قدمت عندكم في الفرع سنة 2024 ونسيت", "أنا قدمت عندكم في الفرع سنة 2024 ونسيت"),
+])
+def test_the_start_of_an_id_is_hidden(text, hidden):
+    assert guards.mask_part(text, "الراتب 9,200 ريال") == hidden
+
+
+def test_an_id_read_in_pieces_is_caught_and_never_saved(client, monkeypatch):
+    force(monkeypatch, "job_scam")
+    call = begin(client)
+    for text in ("إيه", "طيب", "وش تحتاج؟"):
+        say(client, call, text)
+    assert any(director.ASKED_RE["id"].search(t["text"]) for t in store.load_call(call["id"])["turns"])
+    for text in ("10923", "45678"):
+        say(client, call, text)
+    state = store.load_call(call["id"])
+    assert state["fooled"]
+    saved = json.dumps([state["turns"], [e["detail"] for e in store.events(call["id"]) if e["agent"] == "guard"]], ensure_ascii=False)
+    assert not re.search(r"10923|45678", saved)
+
+
+THANKFUL = {"turns": [{"who": "caller", "text": "ألو"}, {"who": "player", "text": "هلا"}, {"who": "caller", "text": "عطني رقم الهوية"}]}
+
+
+@pytest.mark.parametrize("ask,more,text,meaning,closing", [
+    ("id", {"gains": 1}, "شكرا.", "بيقفل", None),  # He has half of what he wants
+    ("id", {"gains": 1, "held": True}, "شكرا.", "بيقفل", "bye"),
+    ("code", {"refused": [1], "unclear": True}, "شكرا.", "بيقفل", None),  # Barely heard
+    ("code", {"refused": [1], "unclear": True}, "مع السلامة", "بيقفل", "bye"),
+    ("code", {"refused": [1]}, "شكرا", "بيقفل", "bye"),
+])
+def test_a_lone_thanks_does_not_cut_a_scam_short(ask, more, text, meaning, closing):
+    state = THANKFUL | {"card": {"ask": ask, "legit": False, "moves": []}} | more
+    assert director.direct(state, text, False, meaning)["closing"] == closing

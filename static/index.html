@@ -109,7 +109,7 @@
       <div class="meter"><i id="meter"></i></div>
       <p id="mic-state" aria-live="polite"></p>
     </div>
-    <p class="fine">هذي محاكاة. إذا انطلب منك رقم، استخدم اللي داخل الجوال مو رقمك.<span id="mode-note"></span></p>
+    <p class="fine">هذي محاكاة. إذا انطلب منك رقم، استخدم اللي داخل الجوال مو رقمك.<span id="mode-note"></span> <a href="privacy.html">الخصوصية</a></p>
   </section>
 
   <section class="screen lock" data-name="lock" hidden>
@@ -164,6 +164,21 @@
     </div>
     <p class="error" id="verdict-error" aria-live="polite"></p>
   </section>
+
+  <div class="power consent" id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" hidden>
+    <div class="power-card">
+      <h2 id="consent-title">قبل ما نبدأ</h2>
+      <ul>
+        <li>المتصل ذكاء اصطناعي، والمكالمة تمثيل للتدريب.</li>
+        <li>صوتك وكلامك يروحون لخدمات خارج المملكة عشان يفهمك المتصل ويرد. التسجيل ما نحفظه.</li>
+        <li>نحفظ اسمك ونص المكالمة.<span id="consent-days"></span></li>
+        <li>لا تقول أي رقم أو معلومة حقيقية.</li>
+      </ul>
+      <p><a href="privacy.html">تفاصيل الخصوصية</a></p>
+      <button class="power-yes" id="consent-yes">موافق، ابدأ</button>
+      <button id="consent-no">رجوع</button>
+    </div>
+  </div>
 
   <div class="power" id="power" role="alertdialog" aria-labelledby="power-title" aria-describedby="power-why" hidden>
     <div class="power-card">

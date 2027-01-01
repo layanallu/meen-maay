@@ -36,6 +36,8 @@ def main() -> None:
     if options & {"-h", "--help"}:
         return print(__doc__)
     program = tunnel.ensure() if "--phone" in options else None
+    if program:
+        os.environ.setdefault("CLIENT_IP_HEADER", "cf-connecting-ip")  # Cloudflare sets it on every request
     if "--demo" in options:
         os.environ["DEMO_MODE"] = "1"
     elif sys.stdin.isatty() and ("--setup" in options or not any(setup.saved().values())):

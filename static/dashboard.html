@@ -53,13 +53,15 @@ function table(title, heads, rows) {
   $("tables").append(section);
 }
 
-const response = await fetch("/api/metrics");
-if (!response.ok) $("top").textContent = "هذي الصفحة تفتح من جهاز السيرفر فقط.";
+const response = await fetch("/api/metrics", { headers: { "x-admin-key": location.hash.slice(1) } });
+if (!response.ok) $("top").textContent = "هذي الصفحة لصاحب السيرفر فقط.";
 else {
   const data = await response.json();
   const wait = data.speed.wait;
   const rated = Object.values(data.ratings).reduce((a, b) => a + b, 0);
   for (const [value, label] of [
+    [data.dayLimit ? `${data.today} من ${data.dayLimit}` : data.today, "مكالمات اليوم"],
+    [data.voicedLimit ? `${data.voicedToday} من ${data.voicedLimit}` : data.voicedToday, "منها بالصوت السعودي"],
     [data.calls, "مكالمة مكتملة"],
     [data.scams ? `${data.fooled} من ${data.scams}` : "-", "انخدعوا بالنصاب"],
     [rated ? `${data.ratings.real || 0} من ${rated}` : "-", "حسوها حقيقية"],

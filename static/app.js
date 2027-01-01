@@ -331,6 +331,7 @@ async function saveEnergy(reason, saving, after) {
 const WHY = {
   "brain:credit": "والله التوكنز خلصت. النصابين يبون رواتبهم مقدم.",
   "brain:limit": "كثرت المكالمات ووصلنا الحد المجاني. عطهم دقيقة يشربون شاهي.",
+  "brain:full": "خلصت مكالمات اليوم، والنصابين راحوا يرتاحون.",
   "brain:daily": "خلصت توكنز اليوم. النصابين يبون أوفر تايم وما عندنا ميزانية.",
   "brain:key": "مفتاح الذكاء ما ضبط. حتى النصاب نسى الرقم السري.",
   "brain:model": "النموذج اللي يتكلم عنهم تغير اسمه وما علّم أحد.",
@@ -349,7 +350,7 @@ const WHY = {
   "ears:key": "سماعة المتصل خربانة. مفتاح فهم الكلام ما ضبط.",
   "ears:slow": "كلامك وصل، بس اللي يفهمه نايم. الخدمة بطيئة الحين.",
   "ears:down": "المتصل ما يسمعك. خدمة فهم الكلام طايحة.",
-  "line:offline": "السيرفر طافي. شغّله وارجع، النصابين ينتظرون.",
+  "line:offline": "ما وصلنا للسيرفر. تأكد من النت وجرب بعد شوي.",
   "line:server": "الغلط من الكود، مو منك.",
 };
 const ANY = { brain: "المتصل ضيّع السالفة. النموذج ما رد.", voice: "النصابين مضربين عن الكلام. خدمة الصوت ما ردت.", ears: "المتصل ما يسمعك. خدمة فهم الكلام ما ردت.", line: "صار شي غريب وما عرفناه. جرب مرة ثانية." };
@@ -367,7 +368,7 @@ function backIn(seconds) {
 
 function whyText(reason, after) {
   // A daily quota has no exact time, so none is promised
-  return (WHY[reason] || ANY[reason.split(":")[0]] || ANY.line) + (reason === "brain:daily" ? " ترجع بكرة." : backIn(after));
+  return (WHY[reason] || ANY[reason.split(":")[0]] || ANY.line) + (["brain:daily", "brain:full"].includes(reason) ? " ترجع بكرة." : backIn(after));
 }
 
 async function powerOff(reason, tech = "", after = 0, warned = false) {
@@ -889,6 +890,11 @@ $("name-form").addEventListener("submit", (event) => {
   memory.set("name", name);
   endMicCheck();
   $("name").blur();
+  withConsent(begin);
+});
+
+// Runs inside the tap that agreed, because browsers allow sound and full screen only then.
+function begin() {
   goFullscreen();
   unlock();
   sound.prime();
@@ -897,7 +903,21 @@ $("name-form").addEventListener("submit", (event) => {
     if (!allowed) toast("المايك مقفل من المتصفح. تقدر تكتب بداله.");
     waitForCall();
   });
-});
+}
+
+// Where the voice and words go is said once, before the microphone opens. A new number here asks everyone again.
+const CONSENT = "1";
+function withConsent(next) {
+  if (memory.get("consent") === CONSENT) return next();
+  $("consent").hidden = false;
+  $("consent-yes").focus();
+  $("consent-no").onclick = () => { $("consent").hidden = true; };
+  $("consent-yes").onclick = () => {
+    $("consent").hidden = true;
+    memory.set("consent", CONSENT);
+    next();
+  };
+}
 let stopMicCheck = null;
 
 async function startMicCheck() {
@@ -930,8 +950,10 @@ function endMicCheck() {
 chooseMic(memory.get("mic") || "");
 $("mic-open").addEventListener("click", () => {
   if (!$("mic-check").hidden) return endMicCheck();
-  $("mic-check").hidden = false;
-  startMicCheck();
+  withConsent(() => {
+    $("mic-check").hidden = false;
+    startMicCheck();
+  });
 });
 $("mic-list").addEventListener("change", () => {
   memory.set("mic", $("mic-list").value);
@@ -1011,6 +1033,7 @@ const loading = api("/health").catch(() => ({}));
 booted = Promise.all([loading, voicesReady()]).then(([state]) => setCloud(state));
 await booted;
 const health = await loading;
+if (health.keepDays) $("consent-days").textContent = ` تنحذف بعد ${health.keepDays} أيام.`;
 online().then((reached) => { if (!reached) powerOff("brain:offline"); });
 // Losing the internet ends whatever is on, except a verdict or a report, which need none.
 addEventListener("offline", async () => {
