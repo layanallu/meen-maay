@@ -63,6 +63,12 @@ CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 # Calls, logs and voice files older than this are deleted at startup and every few hours. 0 keeps everything.
 KEEP_DAYS = int(os.getenv("KEEP_DAYS", "0"))
 
+# The live call, where the caller hears and talks at the same time. Only a trial page uses it for now.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+LIVE_MODEL = os.getenv("LIVE_MODEL", "gpt-live-1.2").strip()
+LIVE_URL = os.getenv("LIVE_URL", "wss://api.openai.com/v1/live/sessions").strip()
+LIVE_SECONDS = int(os.getenv("LIVE_SECONDS", "180"))  # It is billed by the second, so every call has an end
+
 MAX_TURNS = 22
 MAX_TEXT = 400
 MAX_REVIEWS = 2

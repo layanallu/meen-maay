@@ -1,0 +1,12 @@
+#setup { display: grid; gap: 14px; margin: 26px 0; max-width: 360px; }
+#setup label { display: grid; gap: 4px; }
+#setup input, #setup select { padding: 11px 14px; border-radius: 12px; border: 1px solid var(--rule); background: var(--raised); }
+.go, .stop { padding: 13px 26px; border-radius: 999px; font-weight: 700; color: #fff; }
+.go { background: #1d7f45; }
+.stop { background: #c22f38; }
+#talk { display: grid; gap: 14px; justify-items: start; margin: 26px 0; }
+#level { width: 220px; height: 12px; }
+#sms { padding: 12px 16px; border-radius: 14px; background: var(--raised); white-space: pre-line; }
+#result { margin: 18px 0; }
+#words p { margin-bottom: 8px; }
+#words .player { color: var(--dim); }

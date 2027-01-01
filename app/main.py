@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from . import agents, config, faults, graph, guards, limits, llm, logs, metrics, phone, store, voice
+from . import agents, config, faults, graph, guards, limits, live, llm, logs, metrics, phone, store, voice
 
 
 
@@ -457,4 +457,5 @@ def player_stats(player: str) -> dict:
     return {"calls": len(done), "right": right}
 
 
+app.add_api_websocket_route("/api/live", live.call)
 app.mount("/", StaticFiles(directory=config.STATIC_DIR, html=True), name="static")

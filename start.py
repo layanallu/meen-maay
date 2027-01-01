@@ -3,6 +3,7 @@
     python start.py            asks for keys the first time, then starts
     python start.py --setup    change the keys
     python start.py --demo     no keys: callers read written lines
+    python start.py --live     tries the live call, where you can cut in. Needs a paid OpenAI key
     python start.py --phone    also opens a link and a QR code for a real phone
 """
 
@@ -38,16 +39,18 @@ def main() -> None:
     program = tunnel.ensure() if "--phone" in options else None
     if program:
         os.environ.setdefault("CLIENT_IP_HEADER", "cf-connecting-ip")  # Cloudflare sets it on every request
+    if "--live" in options:
+        setup.run_live()
     if "--demo" in options:
         os.environ["DEMO_MODE"] = "1"
-    elif sys.stdin.isatty() and ("--setup" in options or not any(setup.saved().values())):
+    elif "--live" not in options and sys.stdin.isatty() and ("--setup" in options or not any(setup.saved().values())):
         setup.run()
 
     from app import config  # Read only now, after the keys are in place
 
     models = ", ".join(config.PROVIDERS[name]["label"] for name in config.LLM_CHAIN)
     port = free_port()
-    address = f"http://localhost:{port}"
+    address = f"http://localhost:{port}" + ("/live.html" if "--live" in options else "")
     print("\nMeen Maay")
     print(f"  Callers  {'written lines, demo mode' if config.DEMO_MODE else models}")
     print(f"  Voice    {'Groq, Saudi Arabic' if config.PROVIDERS['groq']['key'] and not config.DEMO_MODE else 'the browser. Edge has an Arabic voice'}")
