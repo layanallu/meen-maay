@@ -16,6 +16,7 @@ class CallState(TypedDict, total=False):
     player: str
     name: str
     provider: str | None
+    voiced: bool
     created: float
     answered: float | None
     status: str
@@ -66,10 +67,21 @@ class CallState(TypedDict, total=False):
     review_note: str
     reviews: int
     fault: str
+    live: bool
+    live_seconds: float
+    host: bool
 
 
 # Kept from before the first guess, so a better reading can count again from the same place
 COUNTERS = {"gains": 0, "refused": [], "wrong": 0, "offered": False, "held": False, "confirmed": False}
+
+
+# The player's own words, for spotting an ID read out in pieces. Only in memory, so no piece is ever saved.
+_heard: dict[str, list[str]] = {}
+
+
+def forget_words(call_id: str) -> None:
+    _heard.pop(call_id, None)
 
 
 def elapsed(state: CallState) -> int:
@@ -94,10 +106,16 @@ async def guard_input(state: CallState) -> dict:
     safe, masked = guards.mask_pii(text)
     # Giving up a code, even in parts, or an ID or account number to an identity thief, counts as falling for it.
     said = [t["text"] for t in state["turns"] if t["who"] == "player"]
+    raw = _heard.get(state["id"], [])
+    said = said[:len(said) - len(raw)] + raw if len(raw) <= len(said) else said
     # An ID read out in pieces is hidden like a whole one, together with the pieces already said.
     pieces = guards.identity_parts(text, said)
     if pieces:
         safe, masked = guards.MASK, True
+    asked = [t["text"] for t in state["turns"] if t["who"] == "caller"]
+    if not masked and card["ask"] == "id" and director.ASKED_RE["id"].search(" ".join(asked)):
+        safe = guards.mask_part(safe, " ".join(asked))
+        masked = guards.PART in safe
     leaked = not state["legit"] and (
         any(guards.leaks_code(text, code) or guards.completes_code(text, said, code) for code in codes) if card["ask"] == "code"
         else card["ask"] == "id" and (guards.gives_identity(text) or bool(pieces)))
@@ -116,6 +134,9 @@ async def guard_input(state: CallState) -> dict:
     if leaked:
         store.log(state["id"], "guard", "secret_given", 0, {"at": elapsed(state)})
     store.log(state["id"], "guard", "passed", 0, {"text": safe[:200], "blocked": injection, "masked": masked})
+    while len(_heard) > 500:  # Calls that were left without a goodbye
+        del _heard[next(iter(_heard))]
+    _heard[state["id"]] = [*said, text]
     players = [i for i, t in enumerate(state["turns"]) if t["who"] == "player"]
     spelled = set(players[-pieces:]) if pieces else set()
     turns = [{**t, "text": guards.MASK} if i in spelled else t for i, t in enumerate(state["turns"])]

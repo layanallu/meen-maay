@@ -1,6 +1,7 @@
 """HTTP API and static hosting."""
 
 import asyncio
+import logging
 import math
 import time
 import uuid
@@ -8,22 +9,39 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from . import agents, config, faults, graph, guards, limits, llm, logs, metrics, phone, store, voice
+from . import (agents, config, faults, graph, guards, insights, limits, live, live_call, llm, logs, metrics, minutes, phone,
+               store, voice)
 
+
+
+def _forget_old() -> None:
+    for part in (store, logs, voice):
+        part.forget(config.KEEP_DAYS)
+
+
+async def _clean_up() -> None:
+    """Keep the promise on the privacy page while the server runs for weeks."""
+    while True:
+        try:
+            await asyncio.to_thread(_forget_old)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Old calls were not deleted")
+        await asyncio.sleep(6 * 3600)
 
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
-    if config.KEEP_DAYS > 0:
-        store.forget(config.KEEP_DAYS)
-        logs.forget(config.KEEP_DAYS)
+    minutes.load_limits()
+    cleaner = asyncio.create_task(_clean_up()) if config.KEEP_DAYS > 0 else None
     yield
+    if cleaner:
+        cleaner.cancel()
 
 
 app = FastAPI(title="مين معي؟", lifespan=_lifespan)
@@ -32,6 +50,8 @@ MAX_AUDIO = 2_000_000
 UNCLEAR = 0.6  # Below this transcription confidence, the caller may ask again
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 _closing: dict[str, asyncio.Task] = {}
+_opening = {"calls": 0, "voiced": 0}  # Calls being prepared, not saved yet
+HEARD_PER_CALL = 60  # Recordings in one call, far above any real conversation
 
 
 class Device(BaseModel):
@@ -46,6 +66,12 @@ class StartRequest(BaseModel):
     provider: str | None = Field(default=None, max_length=20)
     device: Device = Device()
     voiced: bool = False  # The interface counts on the cloud voice
+    live: bool = False  # The caller hears and talks at the same time
+    host: bool = False  # The host's own browser, left out of the numbers
+
+
+class NameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=20)
 
 
 class TurnRequest(BaseModel):
@@ -80,6 +106,19 @@ class FaultRequest(BaseModel):
     reason: str = Field(pattern=r"^[a-z]{2,12}:[a-z]{2,12}$")
 
 
+class LimitsRequest(BaseModel):
+    budget: float = Field(ge=1, le=1000)
+    day: float = Field(ge=0, le=5000)
+    player: float = Field(ge=1, le=120)
+    bigDay: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    bigMinutes: float = Field(default=0, ge=0, le=5000)
+
+
+class VisitRequest(BaseModel):
+    player: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
+    host: bool = False
+
+
 class RatingRequest(BaseModel):
     value: Literal["real", "almost", "fake"]
 
@@ -92,9 +131,12 @@ def _load(call_id: str) -> dict:
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health(request: Request) -> dict:
     names = [] if config.DEMO_MODE else config.LLM_CHAIN
     return {"ok": True, "demo": config.DEMO_MODE, "tts": voice.ready("tts"), "stt": voice.ready("stt"),
+            "live": config.LIVE_CALLS and bool(config.OPENAI_API_KEY),
+            "browserVoice": limits.is_local(request),  # For testing only. Players hear the real voice or read
+            "keepDays": config.KEEP_DAYS, "contact": config.CONTACT_EMAIL,
             "providers": [
         {"name": n, "label": config.PROVIDERS[n]["label"], "model": config.PROVIDERS[n]["model"]}
         for n in names]}
@@ -105,8 +147,35 @@ async def online() -> dict:
     return {"online": await llm.online(fresh=True)}
 
 
+def _midnight() -> float:
+    return time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
+
+
+def _check_day(voiced: bool) -> None:
+    """Limits for all players together."""
+    left = {"Retry-After": str(int(_midnight() + 86400 - time.time()) + 1)}
+    if config.CALLS_PER_DAY and store.count_since(_midnight()) + _opening["calls"] >= config.CALLS_PER_DAY:
+        raise HTTPException(503, "brain:full", left)
+    if voiced and config.VOICED_CALLS_PER_DAY \
+            and store.count_since(_midnight(), voiced=True) + _opening["voiced"] >= config.VOICED_CALLS_PER_DAY:
+        raise HTTPException(503, "voice:limit", left)
+
+
+def _full(exc: minutes.Full) -> HTTPException:
+    """No live minutes left. All but the prepaid total come back at midnight."""
+    wait = {} if str(exc) == "total" else {"Retry-After": str(int(_midnight() + 86400 - time.time()) + 1)}
+    return HTTPException(503, f"live:{exc}", wait)
+
+
+@app.post("/api/visit")
+def visit(body: VisitRequest) -> dict:
+    if not body.host:
+        insights.visit(body.player)
+    return {"ok": True}
+
+
 @app.post("/api/calls")
-async def start_call(body: StartRequest) -> dict:
+async def start_call(body: StartRequest, request: Request) -> dict:
     name = guards.mask_pii(body.name)[0]
     if guards.is_injection(name) or not name.replace(" ", "").isalpha():
         raise HTTPException(422, "اكتب اسم بحروف فقط")
@@ -118,17 +187,37 @@ async def start_call(body: StartRequest) -> dict:
     out = voice.blocked() if body.voiced else None
     if out:
         raise HTTPException(503, f"voice:{faults.code(out['error'])}", {"Retry-After": str(out["seconds"])})
-    state = await graph.start_graph.ainvoke({
-        "id": uuid.uuid4().hex, "player": body.player, "name": name,
-        "provider": body.provider if body.provider in config.LLM_CHAIN else None,
-        "created": time.time(), "answered": None, "turns": [], "fooled": False, "fooled_at": None,
-    })
-    store.save_call(state)
+    is_live, seconds = body.live and config.LIVE_CALLS, None
+    if is_live:
+        if refused := live_call.refused():
+            raise HTTPException(503, f"live:{refused[0]}", {"Retry-After": str(refused[1])})
+        try:
+            seconds = minutes.allowance(body.player, minutes.network(limits.visitor(request)))
+        except minutes.Busy:
+            pass  # His phone stays quiet until a call in progress gives its minutes back
+        except minutes.Full as exc:
+            insights.turned_away(body.player, str(exc), body.host)
+            raise _full(exc) from exc
+    _check_day(body.voiced)
+    _opening["calls"] += 1
+    _opening["voiced"] += body.voiced
+    try:
+        state = await graph.start_graph.ainvoke({
+            "id": uuid.uuid4().hex, "player": body.player, "name": name, "voiced": body.voiced, "live": is_live, "host": body.host,
+            "provider": body.provider if body.provider in config.LLM_CHAIN else None,
+            "created": time.time(), "answered": None, "turns": [], "fooled": False, "fooled_at": None,
+        })
+        store.save_call(state)
+    finally:
+        _opening["calls"] -= 1
+        _opening["voiced"] -= body.voiced
     store.log(state["id"], "client", "device", 0, body.device.model_dump())
     card = state["card"]
     # The truth stays on the server until the player gives a verdict.
     return {"id": state["id"], "opening": state["turns"][0]["text"], "voice": card["voice"],
-            "voiceGender": card["gender"], "notices": card["notices"], "phone": phone.build(name, card, state.get("address", "unknown"))}
+            "voiceGender": card["gender"], "notices": card["notices"],
+            "short": round(seconds) if seconds and seconds < config.LIVE_SECONDS else None,  # Too few minutes are left for a whole call
+            "phone": phone.build(name, card, state.get("address", "unknown"))}
 
 
 @app.post("/api/calls/{call_id}/answer")
@@ -138,7 +227,42 @@ async def answer(call_id: str) -> dict:
         if state["status"] == "ringing":
             state |= {"status": "active", "answered": time.time()}
             store.save_call(state)
+            insights.answered(state)
     return {"ok": True}
+
+
+@app.post("/api/calls/{call_id}/line")
+def ask_for_line(call_id: str, request: Request) -> dict:
+    """Before the phone rings, a live call needs a free line. 0 means it is held, anything else is the place in the queue.
+    wait is about how many minutes that may take."""
+    state = _load(call_id)
+    if not state.get("live") or state["status"] != "ringing":
+        raise HTTPException(409, "المكالمة منتهية")
+    try:
+        place = minutes.ask(call_id, state["player"], minutes.network(limits.visitor(request)))
+        return {"place": place, "wait": minutes.wait(place)} if place else {"place": 0}
+    except minutes.Full as exc:
+        raise _full(exc) from exc
+
+
+@app.post("/api/calls/{call_id}/missed")
+def missed(call_id: str) -> dict:
+    """Nobody answered. The line goes to the next one, and the same call can still be taken later."""
+    if _load(call_id)["status"] == "ringing":
+        minutes.release(call_id)
+        store.log(call_id, "client", "missed", 0, {})
+    return {"ok": True}
+
+
+def _drop(state: dict, reason: str) -> None:
+    state |= {"status": "dropped", "fault": reason}
+    store.save_call(state)
+    logs.save(state)
+
+
+@app.websocket("/api/calls/{call_id}/live")
+async def live_line(socket: WebSocket, call_id: str) -> None:
+    await live_call.serve(socket, call_id, _locks[call_id], _begin_close, _drop)
 
 
 async def _pulse() -> float:
@@ -161,6 +285,8 @@ async def turn(call_id: str, body: TurnRequest) -> dict:
             raise HTTPException(409, "المكالمة منتهية")
         if state.get("caller_ended"):
             raise HTTPException(409, "المتصل قفل")
+        if live_call.running(call_id):
+            raise HTTPException(409, "المكالمة حية")
         if body.waited is not None:
             store.log(call_id, "client", "wait", body.waited, {})
         store.log(call_id, "client", "heard", 0, {"via": body.via, "engine": body.engine, "confidence": body.confidence})
@@ -202,6 +328,8 @@ async def speech(call_id: str, part: str, piece: int | None = None) -> Response:
             text = halves[piece]
     else:
         raise HTTPException(404, "ما فيه جملة بهذا الرقم")
+    if config.VOICED_CALLS_PER_DAY and not state.get("voiced"):
+        raise HTTPException(503, "voice:limit")
     try:
         audio = await voice.speak(call_id, text, voice.voice_for(card["caller"], card["gender"]))
     except voice.VoiceError as exc:
@@ -216,6 +344,8 @@ async def hear(call_id: str, request: Request) -> dict:
     state = _load(call_id)
     if state["status"] != "active":
         raise HTTPException(409, "المكالمة منتهية")
+    if limits.over(f"hear:{call_id}", HEARD_PER_CALL, 3600):
+        raise HTTPException(503, "ears:limit")
     audio = b""
     async for chunk in request.stream():
         audio += chunk
@@ -242,12 +372,11 @@ async def low_power(call_id: str, body: PowerRequest) -> dict:
 @app.post("/api/calls/{call_id}/fault")
 async def fault(call_id: str, body: FaultRequest) -> dict:
     """The interface could not go on, for example without a voice. The call is dropped and does not count."""
+    await live_call.finish(call_id)
     async with _locks[call_id]:
         state = _load(call_id)
         if state["status"] in {"ringing", "active"}:
-            state |= {"status": "dropped", "fault": body.reason}
-            store.save_call(state)
-            logs.save(state)
+            _drop(state, body.reason)
     return {"ok": True}
 
 
@@ -276,6 +405,7 @@ def _begin_close(state: dict) -> asyncio.Task:
     """Start the report as soon as the line closes. The graph pauses by itself at the player's verdict."""
     task, thread = _closing.get(state["id"]), _thread(state["id"])
     crashed = task is not None and task.done() and (task.cancelled() or task.exception() is not None)
+    graph.forget_words(state["id"])
     if task is None or crashed:
         if state["status"] == "active":
             state["status"] = "ended"
@@ -288,6 +418,7 @@ def _begin_close(state: dict) -> asyncio.Task:
 
 @app.post("/api/calls/{call_id}/hangup")
 async def hang_up(call_id: str) -> dict:
+    await live_call.finish(call_id)
     async with _locks[call_id]:
         state = _load(call_id)
         if state["status"] == "active":
@@ -306,6 +437,7 @@ def inbox(call_id: str) -> dict:
 
 @app.post("/api/calls/{call_id}/end")
 async def end_call(call_id: str, body: EndRequest) -> dict:
+    await live_call.finish(call_id)
     async with _locks[call_id]:
         state = _load(call_id)
         if state["status"] == "ringing":
@@ -319,6 +451,7 @@ async def end_call(call_id: str, body: EndRequest) -> dict:
             _closing.pop(call_id, None)
             state["status"] = "done"
             store.save_call(state)
+            insights.judged(state)
             logs.save(state)
     _locks.pop(call_id, None)
     card = state["card"]
@@ -373,6 +506,9 @@ def trace(call_id: str, request: Request, after: int = 0, full: bool = False) ->
 @app.post("/api/calls/{call_id}/rating")
 def rate(call_id: str, body: RatingRequest) -> dict:
     state = _load(call_id)
+    before = [e["detail"]["value"] for e in store.events(call_id) if e["kind"] == "rating"]
+    if state["status"] == "done":
+        insights.rated(state, body.value, before[-1] if before else None)
     store.log(call_id, "client", "rating", 0, {"value": body.value})
     if state["status"] in {"done", "dropped"}:
         logs.save(state)
@@ -389,18 +525,58 @@ def call_log(call_id: str) -> str:
 
 @app.get("/api/metrics")
 def monitoring(request: Request) -> dict:
-    """Only for the machine running the server, not for players arriving through a tunnel or proxy."""
-    if not limits.is_local(request):
+    """Only for the machine running the server or the holder of the admin key, not for players."""
+    if not limits.is_owner(request):
         raise HTTPException(403, "local only")
-    return metrics.summary()
+    return metrics.summary() | {"today": store.count_since(_midnight()), "dayLimit": config.CALLS_PER_DAY,
+                                "voicedToday": store.count_since(_midnight(), voiced=True), "voicedLimit": config.VOICED_CALLS_PER_DAY}
+
+
+@app.get("/api/insights")
+def host_numbers(request: Request) -> dict:
+    """The host's own page, behind the same key as the technical numbers."""
+    if not limits.is_owner(request):
+        raise HTTPException(403, "local only")
+    return insights.summary()
+
+
+@app.post("/api/limits")
+def change_limits(body: LimitsRequest, request: Request) -> dict:
+    """The host raises or lowers the limits. It counts from the next call, without a restart."""
+    if not limits.is_owner(request):
+        raise HTTPException(403, "local only")
+    minutes.change_limits(body.budget, body.day, body.player, body.bigDay, body.bigMinutes)
+    return insights.summary()["live"]
+
+
+@app.get("/api/open")
+def is_open(request: Request, player: str = Query(pattern=r"^[A-Za-z0-9-]{8,64}$")) -> dict:
+    """Whether calls are coming again, for a page that was told they stopped."""
+    if live_call.refused() or not config.DEMO_MODE and not llm.available():
+        return {"open": False}
+    if config.LIVE_CALLS:
+        try:
+            minutes.allowance(player, minutes.network(limits.visitor(request)))
+        except minutes.Busy:
+            pass
+        except minutes.Full:
+            return {"open": False}
+    return {"open": not (config.CALLS_PER_DAY and store.count_since(_midnight()) >= config.CALLS_PER_DAY)}
 
 
 @app.get("/api/usage")
-def usage(request: Request) -> dict:
-    """Today's consumption for the tokens app: counts only, no keys, names or call content."""
-    if not limits.is_local(request):
-        raise HTTPException(403, "local only")
-    return metrics.today() | {"blocked": voice.blocked()}
+def usage(player: str = Query(pattern=r"^[A-Za-z0-9-]{8,64}$")) -> dict:
+    """What this browser used today, for the tokens app: counts only, no keys, names or call content."""
+    return metrics.today(player) | {"live": minutes.of_player(player) if config.LIVE_CALLS else None}
+
+
+@app.post("/api/phone")
+def browse(body: NameRequest) -> dict:
+    """A phone to look around in when no calls are coming. Nothing is saved, and no model is asked."""
+    name = guards.mask_pii(body.name)[0]
+    if guards.is_injection(name) or not name.replace(" ", "").isalpha():
+        raise HTTPException(422, "اكتب اسم بحروف فقط")
+    return phone.build(name, {"topic": "", "notices": []})
 
 
 @app.get("/api/players/{player}")
@@ -410,4 +586,5 @@ def player_stats(player: str) -> dict:
     return {"calls": len(done), "right": right}
 
 
+app.add_api_websocket_route("/api/live", live.call)
 app.mount("/", StaticFiles(directory=config.STATIC_DIR, html=True), name="static")

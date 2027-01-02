@@ -1,9 +1,10 @@
 // Sound layer: caller voice, microphone and phone tones.
-// Voice order: cloud voice, which sounds best, then any Arabic browser voice, then captions.
+// Voice order: cloud voice, then captions. On the machine running the server, a browser voice can stand in for testing.
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const synth = window.speechSynthesis;
 const cloud = { tts: false, stt: false };
+let browserVoice = false; // Never for players who arrive through a link
 
 let shared = null;
 function context() {
@@ -11,9 +12,10 @@ function context() {
   return shared;
 }
 
-export function setCloud({ tts, stt }) {
+export function setCloud({ tts, stt, browserVoice: allowed }) {
   cloud.tts = Boolean(tts);
   cloud.stt = Boolean(stt);
+  browserVoice = Boolean(allowed);
 }
 
 // Earpiece is quieter than speaker, as on a real phone.
@@ -30,14 +32,14 @@ const rank = (voice) => 2 * voice.lang.includes("SA") + /natural/i.test(voice.na
 
 function arabicVoices() {
   const reachable = (v) => v.localService || (navigator.onLine && Date.now() > networkVoicesOut);
-  const voices = synth ? synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith("ar") && reachable(v)) : [];
+  const voices = synth && browserVoice ? synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith("ar") && reachable(v)) : [];
   return voices.sort((a, b) => rank(b) - rank(a));
 }
 
 // Edge loads its online voices after the page, and later still on a busy computer.
 export async function voicesReady(limit = 1200) {
   const until = Date.now() + limit;
-  while (synth && !arabicVoices().length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 150));
+  while (synth && browserVoice && !arabicVoices().length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 150));
 }
 
 const FEMALE = /female|zariyah|laila|layla|salma|hoda|amina|mariam|fatima|أنثى/i;
@@ -49,7 +51,7 @@ function pickVoice(gender) {
   return voices.find((v) => wanted.test(v.name)) || voices[0] || null;
 }
 
-// When the cloud voice runs out, a browser voice covers for it until it is back.
+// While testing, a browser voice covers for the cloud voice until it is back.
 let restUntil = 0;
 let captionsOnly = false; // Low power: the caller is read, not heard
 let earsRestUntil = 0;
@@ -70,7 +72,7 @@ export function restCloudVoice(seconds) {
 
 function engine() {
   if (captionsOnly) return "none";
-  if (cloud.tts && !freeVoiceOnly && Date.now() >= restUntil) return "cloud";
+  if (cloud.tts && !(freeVoiceOnly && browserVoice) && Date.now() >= restUntil) return "cloud";
   return arabicVoices().length ? "browser" : "none";
 }
 
@@ -286,7 +288,7 @@ async function realMic() {
   return (real.find((d) => d.groupId === usual?.groupId) || real[0])?.deviceId || "";
 }
 
-async function openMic() {
+export async function openMic() {
   // Laptops already clean their microphones. A second round of noise removal cuts the ends off words.
   const audio = { echoCancellation: true, noiseSuppression: false, autoGainControl: true };
   const id = await realMic();

@@ -29,7 +29,8 @@ LOST_RE = re.compile(
 _OTHER_THINGS_RE = re.compile(r"(شحن|طرد|طلب|مندوب|فلوس|مبلغ|حوال|راتب|فاتور|خصم|غرض|سوّ?اق|بطاق)")
 
 
-def _sent(call_id: str) -> list[str]:
+def sent_to(call_id: str) -> list[str]:
+    """What really left for this phone, from the record."""
     return [e["detail"]["type"] for e in store.events(call_id) if e["kind"] == "sms"]
 
 
@@ -39,7 +40,7 @@ def _on_its_way(state: dict, sent: list[str]) -> bool:
 
 def can_resend(state: dict) -> bool:
     """Whether a message has reached the phone and another copy is still possible."""
-    sent = _sent(state["id"])
+    sent = sent_to(state["id"])
     return bool(sent) and not _on_its_way(state, sent) and sent.count(sent[-1]) < MAX_COPIES
 
 
@@ -50,7 +51,7 @@ def _surely_again(state: dict, kind: str) -> bool:
 
 def lost(state: dict, text: str, wrong_codes: int = 0) -> str | None:
     """The kind of message to send again, when the player lost it or the code keeps failing."""
-    sent = _sent(state["id"])
+    sent = sent_to(state["id"])
     if _on_its_way(state, sent):
         return None  # Still on its way, so it only needs a moment
     kind = "code" if wrong_codes == 2 and "code" in sent else sent[-1] if sent and _says_lost(text) else None
@@ -96,7 +97,7 @@ def _accepted_offer(state: dict) -> str | None:
 
 def _allowed(state: dict) -> dict[str, bool]:
     """What may be sent after this line. The value says whether it would be another copy."""
-    sent, line = _sent(state["id"]), _promised(state["line"])
+    sent, line = sent_to(state["id"]), _promised(state["line"])
     refused = state.get("reading") in {"رفض", "بيقفل"}
     promises, accepted = bool(PROMISE_RE.search(line)), _accepted_offer(state)
     allowed = {}
@@ -150,13 +151,13 @@ def _by_rules(card: dict, line: str) -> str | None:
 async def act(state: dict, earlier: asyncio.Task | None = None) -> None:
     if earlier:
         await asyncio.wait({earlier}, timeout=6)
-    allowed, before = _allowed(state), len(_sent(state["id"]))
+    allowed, before = _allowed(state), len(sent_to(state["id"]))
     try:
         if not config.DEMO_MODE and allowed:
             await _reason(state, allowed)
     except (LLMError, tools.ToolError):
         pass
-    if len(_sent(state["id"])) > before:
+    if len(sent_to(state["id"])) > before:
         return
     # The code is part of the game, and so is a message the player agreed to, so it arrives even if the model missed it.
     resend = state.get("resend")
@@ -173,13 +174,64 @@ async def _send(state: dict, kind: str, again: bool):
                             {"kind": kind, "again": again, "call_id": state["id"], "turn": len(state["turns"]) - 1})
 
 
-async def _reason(state: dict, allowed: dict[str, bool]) -> None:
+async def serve(state: dict, asked: bool, spoke_since: bool) -> dict:
+    """One job in a live call, where the caller asks for an action himself instead of being read for key words.
+
+    asked: the caller signalled that he needs something done. Otherwise this only checks whether he promised a message.
+    spoke_since: the player said something after the last message showed up, so it may really be lost."""
+    sent, refused = sent_to(state["id"]), state.get("reading") in {"رفض", "بيقفل"}
+    allowed = {}
+    for kind in _sendable(state["card"]):
+        if kind not in sent:
+            if kind != "account" or not refused:
+                allowed[kind] = False
+        elif spoke_since and not refused and sent.count(kind) < MAX_COPIES:
+            allowed[kind] = True
+    if not asked:
+        # Nobody asked for these, so they are not worth a request. A lost message is always the caller's own job.
+        allowed = {k: v for k, v in allowed.items() if not v and k != "confirmation"}
+    if not allowed:
+        return {"sent": None, "why": "already sent" if sent else "nothing to send"}
+    failed = False
+    try:
+        if config.DEMO_MODE:
+            raise LLMError("no model")
+        await _reason(state, allowed, _live_task(state, allowed, asked))
+    except (LLMError, tools.ToolError):
+        # The caller asked, so the one thing he can send first still goes out while the model is away.
+        first = [kind for kind, again in allowed.items() if not again and kind in {"code", "location"}]
+        if asked and len(first) == 1:
+            try:
+                await _send(state, first[0], False)
+            except tools.ToolError:
+                pass
+        failed = not config.DEMO_MODE
+    after = sent_to(state["id"])
+    return {"sent": after[-1], "why": ""} if len(after) > len(sent) else {"sent": None, "why": "failed" if failed else "not needed"}
+
+
+def _live_task(state: dict, allowed: dict[str, bool], asked: bool) -> str:
+    card = state["card"]
+    lines = "\n".join(f"{'المتصل' if t['who'] == 'caller' else 'الشخص'}: {t['text']}" for t in state["turns"][-10:])
+    choices = "، ".join(f"{kind} (مرة ثانية)" if again else kind for kind, again in allowed.items())
+    return (
+        "أنت منفذ يشتغل ورا مكالمة محاكاة توعوية، وترسل رسايل المتصل لجوال الشخص داخل اللعبة.\n"
+        f"المتصل: {card['caller']}، {card['org']}. هدفه: {card['goal']}\n"
+        f"انرسل قبل: {', '.join(sent_to(state['id'])) or 'ولا شي'}. المسموح الحين: {choices}.\n\n{lines}\n\n"
+        + ("المتصل طلب منك تنفذ له شي الحين. افهم من المكالمة وش يبي ينرسل، واستخدم الأداة مرة وحدة بالنوع المناسب.\n" if asked else
+           "اقرأ آخر كلام المتصل. إذا قال إن رسالة بتوصل الحين، بأي صيغة، استخدم الأداة مرة وحدة بالنوع المناسب.\n")
+        + "code: رمز. location: موقع. account: حساب للتحويل، وما ينرسل إلا إذا الشخص وافق يدفع أو طلبه. confirmation: تأكيد.\n"
+        "«مرة ثانية» تعني إنها وصلته من قبل، فلا ترسلها إلا إذا الشخص قال إنها ضاعت أو ما وصلت أو ما اشتغلت.\n"
+        "إذا الشخص رفض أو غيّر رأيه، أو المتصل يعرض أو يسأل بس، أو ما فيه شي ينرسل، رد بكلمة: لا شي.")
+
+
+async def _reason(state: dict, allowed: dict[str, bool], task: str = "") -> None:
     card = state["card"]
     choices = "، ".join(f"{kind} (مرة ثانية، again=true)" if again else kind for kind, again in allowed.items())
-    messages = [{"role": "user", "content": (
+    messages = [{"role": "user", "content": task or (
         "أنت منفذ يشتغل ورا مكالمة محاكاة توعوية. شغلك ترسل الرسالة اللي وعد فيها المتصل أو قال إنها بتوصل، إذا فيه وعد فعلي.\n"
         f"المتصل: {card['caller']}، {card['org']}. نوع الموضوع: {card['topic']}.\n"
-        f"انرسل قبل: {', '.join(_sent(state['id'])) or 'ولا شي'}. المسموح الحين: {choices}.\n"
+        f"انرسل قبل: {', '.join(sent_to(state['id'])) or 'ولا شي'}. المسموح الحين: {choices}.\n"
         f"قبلها: {' / '.join(t['text'] for t in state['turns'][-4:-2]) or 'ولا شي'}\n"
         f"آخر كلام الشخص: {state['turns'][-2]['text']}\nجملة المتصل: {state['line']}\n\n"
         "إذا الجملة تقول إن رسالة أو رمز أو حساب أو موقع بيوصل الحين، استخدم الأداة مرة وحدة بالنوع المناسب. "

@@ -42,6 +42,11 @@ KEYS = [
 ]
 
 
+LIVE_KEY = {"name": "OPENAI_API_KEY", "provider": "openai", "title": "OpenAI", "cost": "paid, from $5",
+            "use": "Runs the live call trial, about $0.05 a minute.",
+            "page": "https://platform.openai.com/api-keys", "check": "https://api.openai.com/v1/models"}
+
+
 def saved() -> dict[str, str]:
     """Keys from .env and from the environment, which wins as it does in the app."""
     values = dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}
@@ -247,6 +252,14 @@ def run() -> bool:
         print("Not saved. The keys work until this program closes.")
     os.environ.update({name: value for name, value in chosen.items() if value})
     return True
+
+
+def run_live() -> None:
+    """Ask for the live call's key once."""
+    current = (os.getenv(LIVE_KEY["name"]) or (dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}).get(LIVE_KEY["name"]) or "").strip()
+    if not current and (value := _ask_key(LIVE_KEY, "")):
+        write_env({LIVE_KEY["name"]: value})
+        os.environ[LIVE_KEY["name"]] = value
 
 
 if __name__ == "__main__":

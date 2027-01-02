@@ -86,7 +86,10 @@ def direct(state: dict, text: str, gained: bool, meaning: str | None = None) -> 
 
     leaving = leaves if known else bool(leaves or replies.THANKS_RE.match(clean) and count > 1 or thanked)
     # Someone who asks a question while leaving gets an answer first. A scammer also tries once more, unless he was refused.
-    hold = leaving and not state.get("held") and ("؟" in text or not card["legit"] and not refused and not gains)
+    # Speech recognition invents a lone "thanks" out of noise, so one that was barely heard never ends a scammer's call.
+    faint = bool(state.get("unclear") and replies.THANKS_RE.match(clean)) and not refuses
+    hold = leaving and not state.get("held") and (
+        "؟" in text or not card["legit"] and (faint or not refused and gains < NEEDED[card["ask"]]))
 
     # Some honest callers, such as a salesman, may try once more.
     persistent = any("حاول مرة" in move for move in card["moves"])

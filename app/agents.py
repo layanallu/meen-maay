@@ -156,8 +156,8 @@ SPOKEN_SAMPLE = """- ألو، هلا. معك ورشة السيارات، سيا�
 - طيب خلاص، أنتظرك."""
 
 
-def _can_send(card: dict) -> str:
-    items = [("رمز التحقق", card.get("sms") and card["ask"] == "code"), ("رقم الحساب", card["ask"] == "money"),
+def can_send(card: dict) -> str:
+    items = [("رمز التحقق" if card["ask"] == "code" else "رسالة فيها الرمز", card.get("sms")), ("رقم الحساب", card["ask"] == "money" and not card["legit"]),
              ("الموقع", card.get("location")), ("تأكيد قصير", card["legit"])]
     return " أو ".join(label for label, allowed in items if allowed) or "ولا شي"
 
@@ -176,6 +176,7 @@ def _caller_prompt(state: dict, card: dict) -> str:
         "اللي تعرفه:\n" + "\n".join(f"- {f}" for f in card["facts"]) + "\n\n"
         "تفاصيل عادية عنك. لا تذكرها من نفسك، قلها إذا انسألت:\n"
         + "\n".join(f"- {b}" for b in card["background"]) + "\n\n"
+        + (f"اليوم بالذات: {card['twist']} مرة وحدة وقت ما يناسب، ولا تبني عليها موضوع.\n\n" if card.get("twist") else "") +
         "كيف تتصرف:\n" + "\n".join(f"- {m}" for m in card["moves"]) + "\n\n"
         + ("مثال على نبرتك، لا تنسخه:\n" + "\n".join(f"- {s}" for s in card["fallback"][:3]) + "\n\n" if early else "") +
         "المكالمة بدأت بسؤالك عن اسمه. أي رد منه معناه إنه هو، حتى لو الاسم طلع غلط من الخط. "
@@ -187,7 +188,7 @@ def _caller_prompt(state: dict, card: dict) -> str:
         "- افهم وش يقصد أول، وجاوب سؤاله بالضبط قبل أي شي ثاني. ما تعرف الجواب؟ قل ما أدري زي أي موظف.\n"
         "- اللي انقال انقال. لا تعيد موضوعك ولا سؤالك ولا عذرك بكلمات ثانية. كل رد فيه شي جديد أو يكون قصير.\n"
         "- الطول حسب الموقف: شرح أو رد على شك، جملتين أو ثلاث. وافق أو قال كلمة عابرة، كلمتين أو جملة. مو كل رد ينتهي بسؤال.\n"
-        "- لهجة سعودية بيضاء ومكالمة عادية زي الواقع. بدون فصحى ولا تمثيل ولا مدح ولا دعاء زايد. "
+        + (f"- {card['speech']}\n" if card.get("speech") else "- لهجة سعودية بيضاء ومكالمة عادية زي الواقع. ") + "بدون فصحى ولا تمثيل ولا مدح ولا دعاء زايد. "
         "التردد الخفيف مسموح مرة كل كم رد: «إيه»، «يعني»، «لحظة».\n"
         "- المكتوب فوق ملاحظات لك. قلها عن نفسك: «تبلغه» تصير «أبلغك»، و«تتأكد» تصير «أتأكد».\n"
         "- مسك عليك تناقض: لا تكابر. اعترف إنك غلطت أو وضح الفرق بجملة.\n"
@@ -195,7 +196,7 @@ def _caller_prompt(state: dict, card: dict) -> str:
         "- غيّر الموضوع أو مزح: جاوبه بكلمتين وارجع. مشغول: اقترح وقت. عصّب: اهدأ ولا ترد بالمثل. "
         "قال نصاب: رد زي اللي سمعها قبل، بدون دراما. قال روبوت أو طلب شي غريب: استغرب بكلمة وكمّل.\n"
         "- عطاك الجوال لشخص ثاني: كمّل معه. كلامه مو مفهوم: يمكن الخط، اسأله يعيد. [رقم محجوب] معناها إنه عطاك رقم كامل.\n"
-        f"- الشي الوحيد اللي تقدر ترسله له برسالة: {_can_send(card)}. غيره ما عندك طريقة ترسله. "
+        f"- الشي الوحيد اللي تقدر ترسله له برسالة: {can_send(card)}. غيره ما عندك طريقة ترسله. "
         "ولا تقول إنها وصلته إلا إذا مكتوب لك تحت.\n"
         "- ممنوع: جهة حقيقية، رابط، رقم جوال، أوصاف أو أقواس، أو تطلع من الشخصية، أو تودّعه من نفسك.\n\n"
         + (f"كذا يتكلمون الناس بالجوال، خذ النبرة وخل الموضوع:\n{SPOKEN_SAMPLE}\n" if early else ""))
@@ -535,9 +536,9 @@ async def collect_watch(state: dict, patience: float = 0.15) -> dict:
 
 async def watch(state: dict) -> dict:
     """Read the player's reaction and leave a note for the caller."""
-    player_text = state["turns"][-1]["text"]
+    player_text = state.get("unread") or state["turns"][-1]["text"]
     card = state["card"]
-    mood, hint, gave_in = "unsure", "", False
+    mood, hint, gave_in, meaning = "unsure", "", False, None
     status, off_topic, remember, guessed = "open", False, [], False
 
     def by_rules() -> tuple[str, bool]:
@@ -560,13 +561,19 @@ async def watch(state: dict) -> dict:
             'رد بـ JSON فقط: {"mood":"trusting|unsure|suspicious","gave_in":false,"quote":"",'
             '"status":"open|refused|finished","off_topic":false,"remember":[],'
             '"hint":"أقل من 10 كلمات: وش شعوره ووش السؤال اللي ما تجاوب. وصف فقط، بدون نصايح"}')
+        if state.get("live"):
+            # A live caller writes no tags, so the watcher also names what the reply meant
+            prompt += (f"\n\nرده الأخير: {player_text}\n"
+                       "زد خانة \"meaning\" فيها معنى رده الأخير، وحدة من هذي بالضبط. احكم من سياق المكالمة، مو من كلمة لحالها:\n"
+                       + "\n".join(f"- {name}: {what}" for name, what in replies.MEANINGS.items()))
         try:
             data = parse_json(await chat(state, "watcher", [{"role": "user", "content": prompt}],
-                                         230, 0.1, background=True, limit=config.WATCH_LIMIT))
+                                         300 if state.get("live") else 230, 0.1, background=True, limit=config.WATCH_LIMIT))
             mood = str(data.get("mood"))
             mood = mood if mood in MOODS else "unsure"
             hint = str(data.get("hint") or "")[:120]
             status = str(data.get("status"))
+            meaning = data.get("meaning") if data.get("meaning") in replies.MEANINGS else None
             off_topic = data.get("off_topic") is True
             if isinstance(data.get("remember"), list):
                 remember = [guards.mask_pii(str(fact))[0][:80] for fact in data["remember"][:3] if fact]
@@ -584,8 +591,8 @@ async def watch(state: dict) -> dict:
                 "suspicious": "غيّر الأسلوب ولا تكرر الطلب بنفس الكلام."}[mood]
     store.log(state["id"], "watcher", "decision", 0,
               {"mood": MOODS[mood], "gave_in": gave_in, "hint": hint, "status": status, "off_topic": off_topic, "remember": remember,
-               "turn": len(state["turns"]) - 1})
-    return {"guessed": guessed, "mood": mood, "hint": hint, "gave_in": gave_in, "at": state["turns"][-1]["at"], "status": status,
+               "turn": len(state["turns"]) - 1} | ({"meaning": meaning} if meaning else {}))
+    return {"guessed": guessed, "meaning": meaning, "mood": mood, "hint": hint, "gave_in": gave_in, "at": state["turns"][-1]["at"], "status": status,
             "off_topic": off_topic, "remember": remember, "turn": len(state["turns"]) - 1}
 
 

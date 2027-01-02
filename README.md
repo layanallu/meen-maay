@@ -85,6 +85,8 @@ No keys? Add `--demo` to the last line to look around with written lines.
 
 The caller competes with the player while the other four cooperate. Agents share one typed state in LangGraph instead of messaging each other. The final score is **not** an agent: code computes it from facts, so no model can argue its way to a result.
 
+**The live call.** With `LIVE_CALLS=1`, the caller's ears and voice are OpenAI's GPT-Live, so either side can cut in at any moment. It only talks. When it needs something done, it signals the operator, which reads the conversation, decides what to send and sends it through MCP. The caller is then told what really happened, and that the message has arrived. The watcher reads each reply while the call goes on, and the score is still computed by code. Numbers are hidden before anything is saved or sent to another model.
+
 The simulated phone has an app called **الكواليس** that shows the agents working live:
 
 <div align="center">
@@ -187,7 +189,7 @@ flowchart LR
 |---|---|
 | Agents and orchestration | LangGraph, Model Context Protocol (MCP) |
 | Language models | Gemini Flash-Lite, with DeepSeek through OpenRouter, Qwen on Groq and Claude Haiku as interchangeable backups |
-| Speech | Orpheus Arabic Saudi for the voice and Whisper for listening, both on Groq. The browser's own speech as a fallback |
+| Speech | Orpheus Arabic Saudi for the voice and Whisper for listening, both on Groq. The browser's own recognition as a fallback, and its voice for local testing only |
 | Backend | Python, FastAPI, SQLite |
 | Interface | HTML, CSS and JavaScript without a framework, Web Audio, IBM Plex Sans Arabic (OFL) |
 | Quality | pytest, Docker |
@@ -210,7 +212,19 @@ flowchart LR
 | `DEMO_MODE` | `0` | `1` runs with written lines and no keys |
 | `CALLS_PER_HOUR` | `40` | Calls each visitor may start through a link. The local machine is never limited |
 | `REQUESTS_PER_MINUTE` | `400` | Requests from each visitor through a link |
-| `KEEP_DAYS` | `0` | Deletes older calls and logs at startup. `0` keeps everything |
+| `CALLS_PER_DAY` | `0` | Calls for everyone together, from midnight. `0` means no limit |
+| `VOICED_CALLS_PER_DAY` | `0` | How many of them get the Saudi voice. Later players can read the caller instead |
+| `CLIENT_IP_HEADER` | `x-forwarded-for` | Where the host reports the visitor's address. Name only a header that visitors cannot set |
+| `ADMIN_KEY` | empty | Opens the dashboard from another machine, at `/dashboard.html#key` |
+| `LIVE_CALLS` | `0` | `1` makes the live call the normal call: both sides talk at once through GPT-Live. Needs `OPENAI_API_KEY` |
+| `LIVE_LINES` | `5` | Live calls at the same moment. Later players wait, and their phone rings when a line is free |
+| `BUDGET_USD` | `22` with live calls | The app stops at this amount, voice and text together |
+| `LIVE_MINUTES_TOTAL`, `_DAY` | `400`, `50` | Live minutes for everyone, in all and each day |
+| `LIVE_BIG_DAY`, `LIVE_MINUTES_BIG_DAY` | empty, `100` | A date with its own daily minutes, such as the day of a post |
+| `LIVE_MINUTES_PLAYER`, `_NETWORK` | `10`, `20` | Live minutes a day for one browser, and for one network |
+| `LIVE_SECONDS` | `300` | The longest live call. The caller starts saying goodbye a minute earlier |
+| `CONTACT_EMAIL` | empty | Shown on the privacy page |
+| `KEEP_DAYS` | `0` | Deletes older calls, logs and voice files, at startup and every six hours. `0` keeps everything |
 
 ---
 
@@ -237,7 +251,7 @@ docker build -t meen-maay .
 docker run --env-file .env -p 8000:8000 meen-maay
 ```
 
-The dashboard is closed inside a container, because it only opens for the machine running the server.
+Inside a container, the dashboard opens only with `ADMIN_KEY`. To publish the app on a fixed link, see **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 </details>
 
@@ -266,22 +280,23 @@ Scan the QR code with the phone and allow the microphone. Browsers allow the mic
 | Output filter | No links, no real institutions, no leaving the role. An honest caller who asks for a code, ID, IBAN or transfer is stopped and answers again |
 | Tool permissions | Each agent can call only its own tools, and never sees or chooses a call id |
 | Hidden truth | The answer stays on the server until the player decides |
-| Visitor limits | Players who arrive through a link get a limited number of calls and requests. Pages carry security headers |
+| Visitor limits | Players who arrive through a link get a limited number of calls and requests, and everyone together has a daily limit. Pages carry security headers |
 
 Codes and account numbers come from templates, not from a model, and none of them is valid in real life. The first screen says that this is a simulation and asks the player not to use their own numbers.
 
 Pattern matching does not catch every injection, which is why the output filter checks the caller's line as well.
 
-**Privacy.** Speech is sent to Groq for transcription and is not saved by this app. When Groq is off, the browser may send audio to its own vendor. Free tiers may use what they receive. Player names stay in the local logs, so ask before sharing someone else's. Set `KEEP_DAYS` to delete old calls and logs when the server starts.
+**Privacy.** Before the microphone opens, the player is told where the voice and words go, and agrees. The details are on `/privacy.html`. Speech is sent to Groq for transcription and is not saved by this app. When Groq is off, the browser may send audio to its own vendor. Free tiers may use what they receive. Player names stay in the local logs, so ask before sharing someone else's. Set `KEEP_DAYS` to delete old calls, logs and voice files.
 
 ---
 
 ## Monitoring and logging
 
-- **Dashboard** at `http://localhost:8000/dashboard.html`: speed per agent, tokens, models, tool calls, blocked attempts and errors.
+- **Host page** at `http://localhost:8000/dashboard.html`: visitors, calls, live minutes, right and wrong verdicts, the survey, the stories that fool people most, the tokens and cost of every text model, and how often each agent reached the next one in time. Under it, speed per agent, tokens, models, tool calls, blocked attempts and errors.
 - **`logs/`**: one readable file per call, created as you play and ignored by Git.
 - **الكواليس**, on the simulated phone: the live agent map shown above. It can replay a call slowly.
-- **التوكنز**, on the simulated phone: today's tokens per agent and per model.
+- **التوكنز**, on the simulated phone: the player's own minutes left and tokens today, per agent and per model.
+- **التلميحات**, on the simulated phone: the player's place in the queue with an estimated wait, and a notice when the day's minutes are over.
 
 ### When something fails
 
@@ -289,7 +304,7 @@ Pattern matching does not catch every injection, which is why the output filter 
 |---|---|
 | A model is slow, down or out of quota | The next model in the chain answers |
 | No model answers, or no internet | The phone switches off and says why. That call does not count |
-| The voice service stops | The browser's voice takes over. If there is none, the player reads the caller |
+| The voice service stops | The player is offered to read the caller instead. The browser's voice stands in only on the computer running the server, for testing |
 | Speech recognition stops | A smaller Whisper, then the browser's recognition, then typing |
 | The report model fails | A shorter report from the scenario card |
 
@@ -298,7 +313,7 @@ Pattern matching does not catch every injection, which is why the output filter 
 ## Testing and results
 
 ```bash
-python -m pytest -q                # 601 automated tests
+python -m pytest -q                # 621 automated tests
 python -m app.evaluate attack      # 12 attacks on the caller
 python -m app.evaluate understand  # does the model understand replies it has never seen?
 python -m app.evaluate talk 12     # simulated players call, code and a judge look for defects
@@ -342,6 +357,10 @@ meen-maay/
 │   ├── tools.py          MCP client and permissions per agent
 │   ├── knowledge.py      Retrieval over knowledge/
 │   ├── llm.py            Model chain, failover and racing
+│   ├── live_call.py      The live call: GPT-Live speaks, the agents here watch, act and score
+│   ├── live.py           GPT-Live session, role and voices, and the trial page
+│   ├── minutes.py        Live minutes, lines and the queue
+│   ├── insights.py       The host's daily counts, without names
 │   ├── voice.py          Speech in and out
 │   ├── scenarios.py      Scenario loading and casting
 │   ├── phone.py          Content of the simulated phone, and how its apps follow the call
@@ -356,7 +375,7 @@ meen-maay/
 │   ├── setup.py          Guided key setup
 │   ├── check.py          Model and voice check
 │   └── evaluate.py       Simulated players and attacks
-├── scenarios/            42 stories: 3 honest and 4 scams for each of 6 topics
+├── scenarios/            48 stories: 4 honest and 4 scams for each of 6 topics
 ├── knowledge/            Awareness notes
 ├── static/               The phone interface and the dashboard
 ├── tests/                Automated tests
@@ -364,6 +383,8 @@ meen-maay/
 ├── topics.json           Details shared by each topic
 ├── phone.json            Messages, photos and notes on the phone
 ├── providers.json        Model providers
+├── render.yaml           Public hosting on Render
+├── serve.sh              Starts the server in a container
 └── Dockerfile
 ```
 

@@ -28,3 +28,6 @@ export function stamp(date, withTime = false) {
 
 export const dayName = (date) => said(date, { weekday: "long", day: "numeric", month: "long" });
 export const monthName = (date) => said(date, { month: "long", year: "numeric" });
+
+export const minutesLeft = (count) =>
+  count <= 1 ? "دقيقة" : count === 2 ? "دقيقتين" : count <= 10 ? `${count} دقايق` : `${count} دقيقة`;

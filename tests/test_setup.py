@@ -37,7 +37,7 @@ def env(room):
 
 
 def test_every_provider_is_offered():
-    assert {(k["provider"], k["name"]) for k in setup.KEYS} == \
+    assert {(k["provider"], k["name"]) for k in [*setup.KEYS, setup.LIVE_KEY]} == \
            {(name, item["key_env"]) for name, item in config.PROVIDERS.items()}
 
 

@@ -1,10 +1,12 @@
 import { dismissible } from "./system.js";
 import { fitPhone } from "./kit.js";
 import { agentsApp } from "./agents.js";
-import { hour, longHour } from "./dates.js";
+import { hour, longHour, minutesLeft } from "./dates.js";
+import { LiveLine } from "./live-line.js";
 import { Phone, noticeIcon } from "./phone.js";
+import { services } from "./services.js";
 import {
-  DEAD_LEVEL, Fault, Listener, Ringtone, askForMic, canListen, chooseMic, restCloudVoice, hasArabicVoice, setCaptionsOnly, setFreeVoice, setBrowserEars, hasBrowserEars, usesCloudVoice, currentMic, listMics, watchMic, hasVoice, setCloud, setSpeaker, speak, stopSpeaking, unlock, voiceName, voicesReady,
+  DEAD_LEVEL, Fault, Listener, Ringtone, askForMic, canListen, chooseMic, restCloudVoice, hasArabicVoice, setCaptionsOnly, setFreeVoice, setBrowserEars, hasBrowserEars, usesCloudVoice, currentMic, listMics, openMic, watchMic, hasVoice, setCloud, setSpeaker, speak, stopSpeaking, unlock, voiceName, voicesReady,
 } from "./speech.js";
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +32,7 @@ const dev = memory.get("dev") === "1";
 const canShareLog = dev || (["localhost", "127.0.0.1"].includes(location.hostname) && memory.get("dev") !== "0");
 
 let booted;
+let health = {}; // What the server offers. Filled before "booted" is done, since a quick player is already waiting for it
 let micAllowed = true;
 // Low power mode: silent means the caller is read, typing means the player writes.
 const power = { silent: false, typing: false, manual: memory.get("lowPower") === "1", until: 0 };
@@ -41,6 +44,8 @@ let freeVoice = memory.get("freeVoice") === "1";
 setFreeVoice(freeVoice);
 let name = "";
 let call = null;
+const host = memory.get("host") === "1"; // Set by opening the host's page, so own tests stay out of the numbers
+api("/visit", { player, host }).catch(() => {});
 
 // --- Helpers ------------------------------------------------------------------
 
@@ -129,30 +134,33 @@ function timeAgo(minutes) {
 
 async function waitForCall() {
   recharge();
+  clearInterval(over);
   phone.data=null;
   paintClock();
   $("notices").replaceChildren();
   phone.close();
+  $("call-back").hidden = true;
   show("lock");
   await booted;
-  if (!hasVoice() && !power.silent) {
+  const live = Boolean(health.live) && !power.silent;
+  if (!live && !hasVoice() && !power.silent) {
     await voicesReady(8000);
     // Asked once per visit. After that the calls are read, and the voice returns by itself when it loads.
     if (!hasVoice() && !toldNoVoice) {
       toldNoVoice = true;
-      if (!await rescue("voice:none")) return;
+      if (!await rescue(health.browserVoice ? "voice:none" : "voice:down")) return;
     }
   }
   try {
     const [data] = await Promise.all([
       api("/calls", {
-        player, name, provider: $("provider").value || null, voiced: usesCloudVoice() && !airplane,
+        player, name, provider: $("provider").value || null, voiced: !live && usesCloudVoice() && !airplane, live, host,
         device: { browser: browserName(), mic: canListen() && micAllowed, voice: voiceName() },
       }),
       wait(1100),
     ]);
     call = {
-      ...data, active: false, busy: false, muted: false, typing: power.typing || !canListen() || !micAllowed,
+      ...data, live, active: false, busy: false, muted: false, typing: power.typing || !(live || canListen()) || !micAllowed,
       spoken: -1, deaf: 0, silences: 0, failures: 0, received: 0, offered: new Map(), turns: 0, waited: null, digits: "",
     };
     phone.load(data.phone);
@@ -164,6 +172,7 @@ async function waitForCall() {
     await wait(1400);
     await untilReachable(data.id);
     if (call.id !== data.id) return;
+    if (data.short) tell({ kind: "low", text: `باقي ${minutesLeft(Math.round(data.short / 60))} تقريبًا من مكالمات اليوم، فالمكالمة الجاية بتكون قصيرة.` });
     for (const notice of data.notices) {
       addNotice(notice);
       await wait(1300 + Math.random() * 1500);
@@ -173,20 +182,139 @@ async function waitForCall() {
     if (phone.view) await wait(3500);
     await untilReachable(data.id);
     if (call.id !== data.id) return;
-    phone.close();
-    $("banner").hidden = true;
-    show("ringing");
-    sound.start();
+    await ring(call);
   } catch (error) {
     if (error.status === 422) {
       show("ask");
       $("name-error").textContent = error.message;
       return;
     }
+    if (OVER.test(error.message)) return restForToday(error.message, error.after);
     // A browser voice can take this call while the cloud voice rests.
     if (/^voice:/.test(error.message) && restCloudVoice(error.after)) return waitForCall();
     if (await rescue(reasonOf(error), "", error.after)) waitForCall();
   }
+}
+
+// --- Ringing ------------------------------------------------------------------------
+
+let tipCard = null;
+
+// The tips app's notification: one card on the lock screen, or a banner while an app is open. Changed words are quiet.
+function tell(state, loud = true) {
+  tipCard?.remove();
+  tipCard = null;
+  const notice = phone.tell(state);
+  if (!notice) return;
+  if (phone.view) {
+    if (loud && phone.view !== "tips") banner(notice, 6000);
+  } else tipCard = lockCard(notice, "الآن");
+  if (!loud) return tipCard?.classList.add("still");
+  if (!phone.silent) sound.chime();
+  navigator.vibrate?.(60);
+}
+
+const OVER = /^(live:(day|player|network|total|credit|key|model)|brain:(full|credit|daily))$/; // Before a call, never during one
+let over = 0;
+
+// No minutes are left. The phone stays open to look around in, and no call comes until they are back.
+async function restForToday(reason, after) {
+  const why = WHY[reason] || ANY[reason.split(":")[0]];
+  sound.stop();
+  call = null;
+  if (!phone.data) phone.load(await api("/phone", { name }));
+  if (document.body.dataset.screen !== "lock") {
+    phone.close();
+    show("lock");
+  }
+  $("call-back").hidden = true;
+  const sure = /^live:(day|player|network)$|^brain:full$/.test(reason); // Nobody knows when an empty balance is filled
+  const back = new Date(Date.now() + after * 1000);
+  const day = back.toDateString() === new Date().toDateString() ? "اليوم" : "بكرة"; // The server's midnight may not be the player's
+  tell({
+    kind: "over", why, title: sure ? "خلصت مكالمات اليوم" : reason === "live:total" ? "خلصت كل المكالمات" : "المكالمات واقفة الحين",
+    back: sure ? `${day} ${longHour(back)}` : "",
+    text: `${why} تقدر تتفرج على الجوال، بس ما راح تجيك مكالمات${sure ? ` لين ${day} ${longHour(back)}` : ""}.`,
+  });
+  clearInterval(over);
+  // The host may add minutes at any time, so this asks instead of waiting for midnight
+  over = setInterval(async () => {
+    if (call || phone.tip?.kind !== "over") return clearInterval(over);
+    const { open } = await api(`/open?player=${player}`).catch(() => ({}));
+    if (!open || call) return;
+    clearInterval(over);
+    waitForCall();
+  }, 60000);
+}
+
+const RINGS = 30; // Seconds before an unanswered live call is missed, and its line goes to the next player
+
+async function ring(current) {
+  if (current.live && !await freeLine(current)) return;
+  phone.close();
+  $("banner").hidden = true;
+  $("call-back").hidden = true;
+  show("ringing");
+  keepAwake();
+  sound.start();
+  if (!current.live) return;
+  current.ringing = Date.now();
+  clearInterval(current.ringer);
+  // Checked often instead of once, because a phone stops all timers while the player is in another app
+  current.ringer = setInterval(() => {
+    if (Date.now() - current.ringing > RINGS * 1000) miss(current);
+  }, 500);
+}
+
+// Live calls share a few lines. The phone rings when one is free, and waiting costs nothing.
+async function freeLine(current) {
+  while (current === call) {
+    const { place, wait: minutes } = await api(`/calls/${current.id}/line`, {});
+    if (current !== call) return false;
+    if (!place) {
+      if (phone.tip?.kind === "queue") tell(null);
+      return true;
+    }
+    if (place !== phone.tip?.place || minutes !== phone.tip?.wait) {
+      const ahead = place === 1 ? "أنت اللي بعدهم" : `قدامك ${place === 2 ? "واحد" : place === 3 ? "اثنين" : place - 1}`;
+      // Loud when he enters the queue and when he is next. Other changes are only on the screen
+      tell({ kind: "queue", place, wait: minutes, text: `الخطوط مشغولة، و${ahead}. باقي ${minutesLeft(minutes)} تقريبًا، وجوالك بيدق هنا.` },
+        phone.tip?.kind !== "queue" || place === 1 && phone.tip.place !== 1);
+    }
+    keepAwake();
+    await wait(3000);
+  }
+  return false;
+}
+
+function miss(current) {
+  clearInterval(current.ringer);
+  if (current !== call || current.active || document.body.dataset.screen !== "ringing") return;
+  sound.stop();
+  api(`/calls/${current.id}/missed`, {}).catch(() => {});
+  const now = new Date();
+  phone.data.recents.unshift({ from: "غير معروف", missed: true, when: now, at: hour(now) });
+  lockCard({ app: "الهاتف", icon: "phone", text: "مكالمة فايتة من رقم غير معروف", open: "dialer", at: "الآن" });
+  show("lock");
+  $("call-back").hidden = false;
+}
+
+async function callBack() {
+  const current = call;
+  $("call-back").hidden = true;
+  unlock();
+  try {
+    await ring(current);
+  } catch (error) {
+    if (OVER.test(error.message)) return restForToday(error.message, error.after);
+    if (await rescue(reasonOf(error), "", error.after)) waitForCall();
+  }
+}
+
+let awake = null;
+async function keepAwake() {
+  if (awake && !awake.released) return;
+  awake = await navigator.wakeLock?.request("screen").catch(() => null);
 }
 
 // --- Low power and airplane mode ----------------------------------------------------
@@ -220,7 +348,7 @@ function setLowPower(on) {
   call.listener.stop();
   listening(false);
   setTyping(on || !canListen());
-  if (!on) $("captions").hidden = hasVoice() && !call.typing;
+  if (!on) $("captions").hidden = heard() && !call.typing;
   listen(call);
 }
 
@@ -237,6 +365,7 @@ const HOW = {
   voice: "بتقرأ كلامه مكتوب، وهو يسمعك عادي",
   ears: "بتسمعه عادي، وترد عليه كتابة",
   both: "بتقرأ كلامه، وترد عليه كتابة",
+  live: "بتقرأ كلام المتصل، وترد عليه كتابة",
 };
 
 // The browser only knows about the network adapter, so the server checks for real internet.
@@ -251,6 +380,7 @@ async function trueReason(reason) {
 // Low power replaces the voice or the hearing. Without a model or internet there is no caller to talk to.
 function savings(reason) {
   const service = reason.split(":")[0];
+  if (service === "live") return "live"; // Written calls do not use live minutes
   return { voice: !power.silent, ears: !power.typing }[service] ? service : null;
 }
 
@@ -316,7 +446,8 @@ async function ask(reason, saving, tech, after) {
 }
 
 async function saveEnergy(reason, saving, after) {
-  power.until = Date.now() + Math.max(120, after) * 1000;
+  power.until = Date.now() + (reason === "live:total" ? 86400 : Math.max(120, after)) * 1000;
+  if (saving === "live") power.silent = power.typing = true;
   if (saving === "voice") power.silent = true;
   if (saving === "ears") power.typing = true;
   paintPower();
@@ -331,6 +462,7 @@ async function saveEnergy(reason, saving, after) {
 const WHY = {
   "brain:credit": "والله التوكنز خلصت. النصابين يبون رواتبهم مقدم.",
   "brain:limit": "كثرت المكالمات ووصلنا الحد المجاني. عطهم دقيقة يشربون شاهي.",
+  "brain:full": "خلصت مكالمات اليوم، والنصابين راحوا يرتاحون.",
   "brain:daily": "خلصت توكنز اليوم. النصابين يبون أوفر تايم وما عندنا ميزانية.",
   "brain:key": "مفتاح الذكاء ما ضبط. حتى النصاب نسى الرقم السري.",
   "brain:model": "النموذج اللي يتكلم عنهم تغير اسمه وما علّم أحد.",
@@ -349,10 +481,18 @@ const WHY = {
   "ears:key": "سماعة المتصل خربانة. مفتاح فهم الكلام ما ضبط.",
   "ears:slow": "كلامك وصل، بس اللي يفهمه نايم. الخدمة بطيئة الحين.",
   "ears:down": "المتصل ما يسمعك. خدمة فهم الكلام طايحة.",
-  "line:offline": "السيرفر طافي. شغّله وارجع، النصابين ينتظرون.",
+  "live:total": "خلصت المكالمات الصوتية كلها. النصابين أخذوا إجازة طويلة.",
+  "live:day": "خلصت المكالمات الصوتية اليوم، والنصابين راحوا يرتاحون.",
+  "live:player": "كلمت نصابين كثير اليوم. خلصت دقايقك.",
+  "live:network": "اللي على نفس الشبكة خلصوا دقايق اليوم.",
+  "live:credit": "النصابين ما يتكلمون ببلاش. رصيد المكالمات خلص.",
+  "live:policy": "انقطع الخط. خدمة الصوت ما ارتاحت لكلام النصاب.",
+  "live:limit": "الخطوط زحمة الحين. جرب بعد دقيقة.",
+  "live:down": "انقطع الخط من عند المتصل، وما انحسبت عليك.",
+  "line:offline": "ما وصلنا للسيرفر. تأكد من النت وجرب بعد شوي.",
   "line:server": "الغلط من الكود، مو منك.",
 };
-const ANY = { brain: "المتصل ضيّع السالفة. النموذج ما رد.", voice: "النصابين مضربين عن الكلام. خدمة الصوت ما ردت.", ears: "المتصل ما يسمعك. خدمة فهم الكلام ما ردت.", line: "صار شي غريب وما عرفناه. جرب مرة ثانية." };
+const ANY = { brain: "المتصل ضيّع السالفة. النموذج ما رد.", voice: "النصابين مضربين عن الكلام. خدمة الصوت ما ردت.", ears: "المتصل ما يسمعك. خدمة فهم الكلام ما ردت.", live: "المكالمات الصوتية طايحة الحين.", line: "صار شي غريب وما عرفناه. جرب مرة ثانية." };
 
 function reasonOf(error) {
   if (/^[a-z]+:[a-z]+$/.test(error.message)) return error.message;
@@ -367,7 +507,7 @@ function backIn(seconds) {
 
 function whyText(reason, after) {
   // A daily quota has no exact time, so none is promised
-  return (WHY[reason] || ANY[reason.split(":")[0]] || ANY.line) + (reason === "brain:daily" ? " ترجع بكرة." : backIn(after));
+  return (WHY[reason] || ANY[reason.split(":")[0]] || ANY.line) + (["brain:daily", "brain:full", "live:day", "live:player", "live:network"].includes(reason) ? " ترجع بكرة." : backIn(after));
 }
 
 async function powerOff(reason, tech = "", after = 0, warned = false) {
@@ -413,8 +553,10 @@ async function accept() {
   sound.stop();
   unlock();
   const current = call;
+  clearInterval(current.ringer);
   current.active = true;
   current.started = Date.now();
+  if (current.live) return talkLive(current);
   current.listener = new Listener({
     onInterim: (text) => caption("me", text),
     onFinal: (text, confidence) => reply(text, "voice", confidence),
@@ -440,19 +582,7 @@ async function accept() {
     onFault: (reason, after) => (reason.startsWith("line:") ? powerOff(reason) : misheard(current, reason, false, after)),
   }, `/api/calls/${current.id}/hear`);
   if (!current.typing) current.listener.warm();
-  $("timer").textContent = "00:00";
-  current.timer = setInterval(() => {
-    const seconds = Math.floor((Date.now() - current.started) / 1000);
-    const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-    $("timer").textContent = time;
-    $("pill-time").textContent = `ارجع للمكالمة ${time}`;
-  }, 500);
-  showMute(false);
-  toggle($("speaker"), false);
-  setSpeaker(false);
-  showPad(false);
-  setTyping(current.typing);
-  show("call");
+  openCall(current);
   await api(`/calls/${current.id}/answer`, {}).catch(() => {});
   watchInbox(current);
   await wait(450);
@@ -466,23 +596,102 @@ async function accept() {
   listen(current);
 }
 
+// The call screen, the same for every kind of caller.
+function openCall(current) {
+  $("timer").textContent = "00:00";
+  current.timer = setInterval(() => {
+    const seconds = Math.floor((Date.now() - current.started) / 1000);
+    const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+    $("timer").textContent = time;
+    $("pill-time").textContent = `ارجع للمكالمة ${time}`;
+  }, 500);
+  call.muted = !micAllowed;
+  toggle($("speaker"), false);
+  setSpeaker(false);
+  showPad(false);
+  setTyping(current.typing, micAllowed);
+  show("call");
+}
+
+const ENDED = { silent: "المتصل ما سمعك وقفل", gone: "انقطع الخط", left: "انقطع الخط" };
+
+// A live caller hears and talks at the same time, so there are no turns here. The server keeps the time and the record.
+function talkLive(current) {
+  let who = "";
+  let said = "";
+  const line = new LiveLine({
+    onReady: () => {
+      current.writes = !micAllowed;
+      if (current.writes) line.tell("mic:off");
+      setStatus("");
+    },
+    onWords: (speaker, text) => {
+      if (!current.active) return;
+      said = speaker === who ? said + text : text;
+      who = speaker;
+      caption(speaker === "player" ? "me" : "them", said);
+      if (speaker === "caller") remindOfCode(current, said);
+    },
+    onLevel: (level) => $("mic").style.setProperty("--level", level),
+    onMic: (allowed) => {
+      if (allowed || !current.active) return;
+      micAllowed = false;
+      current.muted = true;
+      setTyping(true, false);
+      setStatus("");
+    },
+    onOther: (message) => {
+      if (message.type === "offer") offerApps(current, message.app);
+      if (message.type === "low") banner(phone.tell({ kind: "low", text: "باقي لك دقيقة من مكالمات اليوم. بعدها يودعك المتصل، وتحكم عليه عادي." }), 6000);
+    },
+    onEnd: ({ why }) => {
+      if (!current.active) return;
+      if (why === "busy") {
+        // The line went to someone else between the last ring and the tap
+        closeLine();
+        return callBack();
+      }
+      if (/^(down|policy|credit|key|model|limit)$/.test(why)) return powerOff(`live:${why}`);
+      if (why === "caller" || why === "time") sound.hangup();
+      hangUp(ENDED[why] || "المتصل قفل الخط");
+    },
+  });
+  line.setVolume(LIVE_VOLUME.ear);
+  current.line = line;
+  // The rest of the call screen talks to a listener. This one is always listening.
+  current.listener = { session: true, engine: "", start() {}, stop() {}, mute: (on) => line.mute(on), close: () => line.close(), switchToBrowser: () => false };
+  current.spoken = Infinity;
+  openCall(current);
+  keepAwake();
+  setStatus("لحظة...");
+  line.open(`/api/calls/${current.id}/live`, micAllowed ? openMic : null).catch(() => line.finish({ why: "down" }));
+  listening(!current.muted);
+  watchInbox(current);
+  setTimeout(() => { if (current.active) interruptWhenQuiet(current); }, 40000);
+}
+const LIVE_VOLUME = { ear: 0.75, speaker: 1 };
+
 function decline() {
   sound.stop();
+  clearInterval(call.ringer);
+  if (call.live) api(`/calls/${call.id}/missed`, {}).catch(() => {});
   waitForCall();
 }
 
 // --- In call ------------------------------------------------------------------
 
 function setStatus(text) {
-  $("status").textContent = text || (call?.muted ? "المايك مكتوم، ما يسمعك" : "");
+  $("status").textContent = text || (call?.muted ? (call.typing ? "المايك مقفل. اكتب ردك، أو شغّله من زره." : "المايك مقفل، ما يسمعك.") : "");
 }
 
 function listening(on) {
   document.body.classList.toggle("listening", on);
 }
 
+const heard = () => call?.live || hasVoice();
+
 function caption(who, text) {
-  if (who === "them") $("pill-text").textContent = !hasVoice() || call.typing ? text : "";
+  if (who === "them") $("pill-text").textContent = !heard() || call.typing ? text : "";
   const line = document.createElement("p");
   line.className = who;
   line.textContent = text;
@@ -522,8 +731,8 @@ function weakLine(current, on) {
 
 function listen(current) {
   if (!current.active || current.busy) return;
-  if (current.muted) return setStatus("");
   if (current.typing) return setStatus("دورك، اكتب ردك");
+  if (current.muted) return setStatus("");
   current.listener.start();
   if (current.listener.session) listening(true);
 }
@@ -546,6 +755,7 @@ async function misheard(current, reason, certain = false, after = 0) {
 }
 
 async function fillWith(current, text, part) {
+  if (current.live) return; // He asks by himself
   current.busy = true;
   try {
     await callerSays(current, text, part);
@@ -558,25 +768,82 @@ async function fillWith(current, text, part) {
   listen(current);
 }
 
-function showMute(on) {
-  call.muted = on;
-  toggle($("mute"), on);
-  $("mute").lastChild.textContent = on ? "إلغاء الكتم" : "كتم";
+// Closed when the player closed it, when the browser refused it, or when an older kind of call is being answered in writing
+const micIsOff = (current) => current.muted || (!current.live && current.typing);
+
+function paintMic() {
+  const off = micIsOff(call);
+  toggle($("mute"), off);
+  $("mute").querySelector("use").setAttribute("href", off ? "#i-mute" : "#i-mic");
+  $("mute").lastChild.textContent = off ? "المايك مقفل" : "المايك شغال";
+  $("mute").setAttribute("aria-label", off ? "المايك مقفل، اضغط لتشغيله" : "المايك شغال، اضغط لقفله");
 }
 
-// The caller hears nothing at all while muted, and asks about it once, as anyone would.
-function mute() {
-  const current = call;
-  showMute(!current.muted);
-  current.listener.mute(current.muted);
-  clearTimeout(current.muteTimer);
-  if (!current.muted) return listen(current);
+// The caller hears nothing at all while the microphone is off, and asks about it once, as anyone would.
+// This is a phone call, so closing it only mutes. Writing is for a microphone that the browser refused, or a voice that ran out.
+function closeMic(current) {
+  current.muted = true;
+  current.listener.mute(true);
   current.listener.stop();
+  paintMic();
   listening(false);
   if (!current.busy) setStatus("");
+  clearTimeout(current.muteTimer);
   current.muteTimer = setTimeout(() => {
     if (current.active && current.muted && !current.busy) fillWith(current, "ألو؟ تسمعني؟", "hello");
   }, 12000);
+}
+
+async function openTheMic(current) {
+  if (current.micPending) return;
+  current.micPending = true;
+  setStatus("اسمح للمايك من رسالة المتصفح...");
+  try {
+    if (current.line) await current.line.useMic(openMic);
+    else if (!micAllowed) (await openMic()).getTracks().forEach((track) => track.stop());
+  } catch (error) {
+    if (current.active) explainMic(error, () => openTheMic(current));
+    return;
+  } finally {
+    current.micPending = false;
+    if (current.active) setStatus("");
+  }
+  if (!current.active) return;
+  micAllowed = true;
+  clearTimeout(current.muteTimer);
+  current.muted = false;
+  current.deadMic = false;
+  current.listener.mute(false);
+  if (current.writes) current.line?.tell("mic:on");
+  current.writes = false;
+  setTyping(false);
+  setStatus("");
+  if (current.live) listening(true);
+  else listen(current);
+}
+
+const IN_APP = /LinkedInApp|Instagram|FBAN|FBAV|Snapchat|TikTok|musical_ly/.test(navigator.userAgent);
+
+function howToAllow() {
+  const agent = navigator.userAgent;
+  if (IN_APP) return "فاتح الموقع من داخل تطبيق ثاني، وممكن يمنع المايك. افتح الرابط في Safari أو Chrome.";
+  if (/iPhone|iPad/.test(agent)) return /CriOS/.test(agent) ? "من إعدادات الآيفون، افتح Chrome وشغّل الميكروفون، وارجع هنا."
+    : "اضغط الزر اللي جنب عنوان الموقع، وافتح إعدادات الموقع، وخل الميكروفون على «سماح».";
+  if (/Android/.test(agent)) return "اضغط العلامة اللي جنب عنوان الموقع، وافتح الأذونات، واسمح للميكروفون.";
+  return "اضغط العلامة اللي جنب عنوان الموقع فوق، واسمح للميكروفون.";
+}
+
+function explainMic(error, retry) {
+  const missing = error?.name === "NotFoundError";
+  $("mic-help-title").textContent = missing ? "ما لقينا مايك بجهازك" : "المتصفح قافل المايك";
+  $("mic-help-how").textContent = missing ? "وصّل مايك أو سماعة وجرب مرة ثانية، أو رد بالكتابة عادي." : `${howToAllow()} وإذا ما ودك، رد بالكتابة عادي.`;
+  $("mic-help").hidden = false;
+  $("mic-help-retry").focus();
+  $("mic-help-retry").onclick = () => { $("mic-help").hidden = true; retry(); };
+  $("mic-help-write").onclick = () => {
+    $("mic-help").hidden = true;
+    if (call?.active) setTyping(true);
+  };
 }
 
 async function handleSilence() {
@@ -596,6 +863,10 @@ async function handleSilence() {
 async function reply(text, via = "text", confidence = null) {
   const current = call;
   if (!current?.active || current.busy) return;
+  if (current.live) {
+    caption("me", text);
+    return current.line.say(text);
+  }
   current.busy = true;
   current.silences = 0;
   if (via === "voice") current.deaf = 0;
@@ -695,6 +966,7 @@ async function watchInbox(current) {
       const added = phone.add({ app: from, icon: "msg", text, open: "messages", update });
       if (/(رمز|كود)/.test(text)) current.code = added;
       banner(added, 20000);
+      current.line?.tell("shown"); // Only now may the caller say that it arrived
     }
   }
 }
@@ -727,12 +999,12 @@ function offerApps(current, app) {
   }, 900);
 }
 
-function setTyping(on) {
+function setTyping(on, focus = true) {
   if (call) call.typing = on;
   $("type-form").hidden = !on;
-  $("captions").hidden = !on && hasVoice();
-  toggle($("type"), on);
-  if (on && !phone.view) $("type-input").focus();
+  $("captions").hidden = !on && heard();
+  if (call) paintMic();
+  if (on && focus && !phone.view) $("type-input").focus();
 }
 
 function showPad(on) {
@@ -829,7 +1101,8 @@ const phone = new Phone({
   onReturn: () => { if (call?.typing) $("type-input").focus(); },
   toast,
   getCall: () => call,
-  modes: () => ({ airplane, browserEars, canUseBrowserEars: hasBrowserEars, freeVoice, canUseFreeVoice: hasArabicVoice(), lowPower: power.manual || power.silent || power.typing }),
+  usage: () => fetch(`/api/usage?player=${player}`).then((response) => (response.ok ? response.json() : null), () => null),
+  modes: () => ({ airplane, browserEars, canUseBrowserEars: hasBrowserEars, freeVoice, canUseFreeVoice: hasArabicVoice(), testing: Boolean(health.browserVoice), lowPower: power.manual || power.silent || power.typing }),
   setMode: (mode, on) => {
     if (mode === "airplane") setAirplane(on);
     if (mode === "lowPower") setLowPower(on);
@@ -889,15 +1162,34 @@ $("name-form").addEventListener("submit", (event) => {
   memory.set("name", name);
   endMicCheck();
   $("name").blur();
+  withConsent(begin);
+});
+
+// Runs inside the tap that agreed, because browsers allow sound and full screen only then.
+function begin() {
   goFullscreen();
   unlock();
   sound.prime();
   askForMic().then((allowed) => {
     micAllowed = allowed;
-    if (!allowed) toast("المايك مقفل من المتصفح. تقدر تكتب بداله.");
+    if (!allowed) toast("ما فيه مشكلة، رد بالكتابة. غيرت رأيك؟ اضغط زر المايك وسط المكالمة.");
     waitForCall();
   });
-});
+}
+
+// Where the voice and words go is said once, before the microphone opens. A new number here asks everyone again.
+const CONSENT = "2";
+function withConsent(next) {
+  if (memory.get("consent") === CONSENT) return next();
+  $("consent").hidden = false;
+  $("consent-yes").focus();
+  $("consent-no").onclick = () => { $("consent").hidden = true; };
+  $("consent-yes").onclick = () => {
+    $("consent").hidden = true;
+    memory.set("consent", CONSENT);
+    next();
+  };
+}
 let stopMicCheck = null;
 
 async function startMicCheck() {
@@ -930,8 +1222,10 @@ function endMicCheck() {
 chooseMic(memory.get("mic") || "");
 $("mic-open").addEventListener("click", () => {
   if (!$("mic-check").hidden) return endMicCheck();
-  $("mic-check").hidden = false;
-  startMicCheck();
+  withConsent(() => {
+    $("mic-check").hidden = false;
+    startMicCheck();
+  });
 });
 $("mic-list").addEventListener("change", () => {
   memory.set("mic", $("mic-list").value);
@@ -941,6 +1235,7 @@ $("mic-list").addEventListener("change", () => {
 $("name").addEventListener("input", () => { $("name-error").textContent = ""; });
 $("accept").addEventListener("click", accept);
 $("decline").addEventListener("click", decline);
+$("call-back").addEventListener("click", callBack);
 $("hangup").addEventListener("click", () => hangUp("أنهيت المكالمة"));
 ["next", "off-next"].forEach((id) => $(id).addEventListener("click", async () => {
   if (id === "off-next" && !await online()) return toast("للحين ما فيه نت");
@@ -953,13 +1248,14 @@ $("speaker").addEventListener("click", () => {
   const on = $("speaker").getAttribute("aria-pressed") !== "true";
   toggle($("speaker"), on);
   setSpeaker(on);
+  call.line?.setVolume(on ? LIVE_VOLUME.speaker : LIVE_VOLUME.ear);
 });
-$("mute").addEventListener("click", mute);
-$("type").addEventListener("click", () => {
-  setTyping(!call.typing || !canListen());
-  call.listener.stop();
-  listening(false);
-  listen(call);
+$("mute").addEventListener("click", () => (micIsOff(call) ? openTheMic(call) : closeMic(call)));
+let typed = 0;
+$("type-input").addEventListener("input", () => {
+  if (!call?.line || Date.now() - typed < 2000) return;
+  typed = Date.now();
+  call.line.tell("typing"); // So the caller does not take slow writing for silence
 });
 $("apps").addEventListener("click", () => phone.home());
 $("keypad").addEventListener("click", () => showPad($("pad").hidden));
@@ -997,6 +1293,19 @@ document.addEventListener("fullscreenchange", fitFrame);
 phoneSized.addEventListener("change", fitFrame);
 addEventListener("resize", fitFrame);
 
+// A phone puts the page to sleep in the background, so nobody can talk there. The server also closes a line that went quiet.
+let away = 0;
+document.addEventListener("visibilitychange", () => {
+  const current = call;
+  clearTimeout(away);
+  if (!current?.live || !matchMedia("(pointer: coarse)").matches) return;
+  if (!document.hidden) {
+    if (current.active || current.ringing) keepAwake();
+    return;
+  }
+  if (current.active) away = setTimeout(() => { if (current.active) hangUp("انقطع الخط"); }, 10000);
+});
+
 // --- Boot ---------------------------------------------------------------------
 
 $("name").value = memory.get("name") || "";
@@ -1007,10 +1316,14 @@ paintClock();
 setInterval(paintClock, 5000);
 show("ask");
 if (dev && !phoneSized.matches) showStage(true);
-const loading = api("/health").catch(() => ({}));
-booted = Promise.all([loading, voicesReady()]).then(([state]) => setCloud(state));
+booted = api("/health").catch(() => ({})).then((state) => {
+  health = state;
+  setCloud(state);
+  return state.live ? null : voicesReady();
+});
 await booted;
-const health = await loading;
+$("consent-to").textContent = services(health).join(" و");
+if (health.keepDays) $("consent-days").textContent = ` تنحذف بعد ${health.keepDays} أيام.`;
 online().then((reached) => { if (!reached) powerOff("brain:offline"); });
 // Losing the internet ends whatever is on, except a verdict or a report, which need none.
 addEventListener("offline", async () => {
@@ -1021,6 +1334,7 @@ const providers = health.providers || [];
 $("provider-row").hidden = providers.length < 2;
 $("provider").replaceChildren(...providers.map((p) => new Option(`${p.label} · ${p.model}`, p.name)));
 const notes = [];
+if (IN_APP) notes.push("أنت داخل متصفح تطبيق. إذا ما اشتغل المايك، افتح الرابط في Safari أو Chrome.");
 if (!canListen()) notes.push("للصوت افتحها من Chrome أو Edge.");
 if (dev) notes.push(hasVoice() ? `الصوت: ${voiceName()}.` : "ما فيه صوت عربي. حط GROQ_API_KEY أو افتحها من Edge.");
 if (dev && health.demo) notes.push("وضع تجريبي بنصوص جاهزة.");

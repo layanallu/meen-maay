@@ -14,6 +14,18 @@ REQUIRED = {
 ASKS = {"code", "id", "money", "none"}
 OPENINGS = ["السلام عليكم، {name} معي؟", "ألو، السلام عليكم. {name}؟", "مرحبا، معي {name}؟", "هلا، {name}؟"]
 
+# One small thing that happens on the caller's side. Honest callers and scammers share the list, so it is never a clue.
+TWISTS = [
+    "زميلك يكلمك مرة وأنت على الخط، فتقول «لحظة» وترجع له.",
+    "عندك إزعاج حولك، فتعتذر عنه مرة.",
+    "تلخبط في كلمة عن موضوعك، وتصححها على طول.",
+    "تعبان من كثر المكالمات اليوم، ويبان عليك مرة.",
+    "رايق اليوم، وممكن تعلق بكلمة خفيفة على شي يقوله.",
+    "الخط ضعيف عندك، فتتأكد مرة إنه يسمعك.",
+    "تسكت شوي تدور المعلومة، وتقول «خلني أشوف».",
+    "توك ماسك الشغل من فترة قصيرة، وتتأكد من كلامك مرة.",
+]
+
 
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 
@@ -91,7 +103,7 @@ def cast(card_id: str, player_name: str) -> dict:
     decoy = random.choice([t for t in topics() if t != card["topic"]])
     own = card.get("notice") or topics()[card["topic"]]["notice"]
     other = _pick(decoy)
-    notices = [_fill(own, slots), _fill(topics()[decoy]["notice"], other)]
+    notices = [_fill(own, slots), _fill(topics()[decoy]["notice"], {**ids, **other})]
     public = {key:slots[key] for key in topics()[card["topic"]]["vars"]}
     if card_id == "job_move":
         public["day1"] = slots["day1"]
@@ -100,7 +112,9 @@ def cast(card_id: str, player_name: str) -> dict:
         **_fill({k: v for k, v in card.items() if k not in {"callers", "notice", "persona"}}, slots),
         "caller": caller["name"], "gender": caller["gender"],
         "persona": random.choice(card["persona"]),
-        "opening": _fill(random.choice(OPENINGS), slots),
+        "twist": random.choice(TWISTS),
+        "opening": _fill(random.choice(caller.get("openings") or OPENINGS), slots),
+        "speech": caller.get("speech", ""), "live_voice": caller.get("live_voice", ""),
         "code": slots.get("code"), "bill": slots.get("bill"),
         "notices": notices, "numbers":ids, "records":{card["topic"]:public, decoy:other},
         "voice": {"pitch": round((1.2 if female else 0.95) + random.uniform(-0.1, 0.1), 2),

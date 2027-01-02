@@ -8,7 +8,7 @@ from collections import defaultdict, deque
 
 import httpx
 
-from . import config, store
+from . import config, metrics, minutes, store
 
 
 class LLMError(RuntimeError):
@@ -42,7 +42,7 @@ def _slots(name: str) -> list[dict]:
     return slots
 
 
-def _candidates(preferred: str | None, background: bool) -> list[dict]:
+def _candidates(preferred: str | None, background: bool, reserve: int = CALLER_RESERVE) -> list[dict]:
     """Order models for this request, skipping paused or nearly exhausted ones."""
     chain = list(config.LLM_CHAIN)
     if preferred in chain:
@@ -51,7 +51,7 @@ def _candidates(preferred: str | None, background: bool) -> list[dict]:
     if background:
         # Keep part of the per-minute quota free for the caller's own voice.
         chain = [n for n in chain if not config.PROVIDERS[n].get("rpm")
-                 or _used_last_minute(n) < config.PROVIDERS[n]["rpm"] - CALLER_RESERVE]
+                 or _used_last_minute(n) < config.PROVIDERS[n]["rpm"] - reserve]
     now = time.monotonic()
     # Every provider's main model comes first, because a slow provider is often slow on all its models.
     slots = sorted((slot for name in chain for slot in _slots(name)), key=lambda s: s["slot"].endswith("/backup"))
@@ -81,10 +81,14 @@ def _by_speed(queue: list[dict]) -> list[dict]:
 def available() -> bool:
     """False when every model is paused, for example after running out of credit."""
     now = time.monotonic()
+    if minutes.over_budget():
+        return False
     return any(_paused.get(s["slot"], 0) <= now for name in config.LLM_CHAIN for s in _slots(name))
 
 
 def why_paused() -> list[str]:
+    if minutes.over_budget():
+        return ["http 402 budget"]
     now = time.monotonic()
     return [_why[s["slot"]] for name in config.LLM_CHAIN for s in _slots(name) if _paused.get(s["slot"], 0) > now]
 
@@ -130,6 +134,8 @@ def _pause(response: httpx.Response) -> tuple[float, str]:
     status = response.status_code
     if status != 429:
         return 300, f"http {status}"  # A bad key, an empty balance or a missing model does not fix itself
+    if re.search(r"spend_limit|credit_balance|insufficient_quota", response.text):
+        return 300, "http 402"  # OpenAI answers 429 for an empty balance and for a hard spend limit too
     if re.search(r"per[ _-]?day|daily|\b[TR]PD\b", response.text, re.IGNORECASE):
         return 1800, "http 429 daily"
     try:
@@ -144,7 +150,7 @@ def _payload(provider: dict, messages: list[dict], max_tokens: int, temperature:
         "model": provider["model"],
         "messages": messages,
         # Some models spend hidden reasoning tokens from the same budget.
-        "max_tokens": max_tokens + provider.get("token_headroom", 0),
+        provider.get("tokens_field", "max_tokens"): max_tokens + provider.get("token_headroom", 0),
         **provider.get("extra", {}),
     }
     if tools:
@@ -181,7 +187,8 @@ async def _ask(state: dict, agent: str, provider: dict, payload: dict) -> str | 
             if agent == "caller":
                 _record(slot, time.perf_counter() - started)
             store.log(state["id"], agent, "llm", int((time.perf_counter() - started) * 1000),
-                      {"provider": provider["label"], "model": provider["model"], "usage": data.get("usage", {})})
+                      {"provider": provider["label"], "model": provider["model"], "usage": data.get("usage") or {}})
+            metrics.spent(agent, provider["model"], data.get("usage") or {}, provider.get("prices", {}).get(provider["model"]))
             return message if "tools" in payload else text
         error = "empty response"
     except httpx.HTTPStatusError as exc:
@@ -217,8 +224,11 @@ async def chat(state: dict, agent: str, messages: list[dict], max_tokens: int = 
 async def _race(state: dict, agent: str, messages: list[dict], max_tokens: int,
                 temperature: float | None, background: bool, tools: list[dict] | None = None) -> str | dict:
     """Ask models in order. A slow caller reply races the next model; other work waits its turn."""
+    if minutes.over_budget():
+        raise LLMError("http 402 budget")
     temperature = config.TEMPERATURE if temperature is None else temperature
-    queue = _candidates(state.get("provider"), background)
+    # In a live call the caller does not use these models, so nothing is kept for him.
+    queue = _candidates(state.get("provider"), background, 0 if state.get("live") else CALLER_RESERVE)
     if not queue:
         raise LLMError("quota reserved for caller")
     if len(queue) == 1:

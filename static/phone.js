@@ -33,6 +33,7 @@ const APPS = {
   food: { title: "جوعستيشن", icon: "food" },
   mail: { title: "البريد", icon: "mail" },
   maps: { title: "الخرائط", icon: "map" },
+  tips: { title: "التلميحات", icon: "tips" },
   tokens: { title: "التوكنز", icon: "tokens" },
   agents: { title: "الكواليس", icon: "agents" },
   telecom: { title: "وصل", icon: "signal" },
@@ -55,7 +56,7 @@ const PAGES = [
     "linkedout",
     "settings",
   ],
-  ["shop", "market", "homes", "agents", "tokens"],
+  ["tips", "shop", "market", "homes", "agents", "tokens"],
 ];
 const DOCK = ["dialer", "messages", "chats", "files"];
 
@@ -125,6 +126,7 @@ export class Phone {
     });
     this.notices = [];
     this.unread = new Set();
+    this.tip = this.tipNotice = null;
     this.updates = new Map(); // App name to what a message changed in it
     this.fresh = new Set(); // Apps with a change the player has not looked at
     this.recent = new Map();
@@ -171,6 +173,21 @@ export class Phone {
     else if (this.view === open && key) this.open(open, this.thread);
     this.refreshSheet();
     return notice;
+  }
+
+  // The tips app speaks for the server: where the player stands in the queue, or that no calls come today.
+  // One notification that changes its words, instead of a pile of them.
+  tell(state) {
+    this.tip = state;
+    this.notices = this.notices.filter((n) => n !== this.tipNotice);
+    this.tipNotice = null;
+    if (state) {
+      this.tipNotice = this.add({ app: "التلميحات", icon: "tips", text: state.text, open: "tips" });
+      if (this.view !== "tips") this.fresh.add("tips");
+    } else this.fresh.delete("tips");
+    if (this.view === "home") this.badges();
+    if (this.view === "tips") this.open("tips");
+    return this.tipNotice;
   }
 
   // A family message in the middle of the call: ordinary life, and a real test of focus.
@@ -533,6 +550,7 @@ export class Phone {
         "food",
         "agents",
         "tokens",
+        "tips",
         "maps",
         "chats",
       ].includes(name)

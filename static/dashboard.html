@@ -3,79 +3,114 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مراقبة مين معي؟</title>
+<title>لوحة المستضيف | مين معي؟</title>
 <link rel="icon" href="logo.png">
 <link rel="stylesheet" href="style.css">
-<style>
-html, body { height: auto; }
-body { max-width: 1040px; margin: auto; padding: 32px 20px 60px; }
-h1 { font-size: 30px; margin-bottom: 24px; }
-h2 { font-size: 18px; margin: 34px 0 8px; }
-.top { display: flex; flex-wrap: wrap; gap: 14px 44px; }
-.top b { display: block; font-size: 38px; line-height: 1.2; }
-.top span { color: var(--dim); }
-.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 44px; }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th { text-align: start; color: var(--dim); font-weight: 400; font-size: 14px; }
-th, td { padding: 9px 0; border-bottom: 1px solid var(--rule); }
-td + td, th + th { text-align: end; }
-.nothing { color: var(--dim); }
-</style>
+<link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
-<h1>المراقبة</h1>
-<div class="top" id="top"></div>
-<div class="columns" id="tables"></div>
-<script type="module">
-const AGENTS = { planner: "المخطط", caller: "المتصل", watcher: "المراقب", reviewer: "المراجع", operator: "المنفذ",
-  player: "لاعب محاكى", evaluator: "المقيّم", tts: "نطق الصوت", stt: "فهم الصوت", wait: "انتظار اللاعب" };
-const $ = (id) => document.getElementById(id);
-const seconds = (ms) => `${(ms / 1000).toFixed(1)} ث`;
-const number = (n) => n.toLocaleString("en-US");
+<header>
+  <h1>لوحة المستضيف</h1>
+  <div class="ranges" id="ranges" role="group" aria-label="المدة" hidden>
+    <button data-days="1">اليوم</button><button data-days="7">7 أيام</button><button data-days="30">الشهر</button><button data-days="0">من البداية</button>
+  </div>
+</header>
+<p class="nothing" id="closed" hidden>هذي الصفحة لصاحب السيرفر فقط.</p>
+<main id="open" hidden>
+  <div class="people" id="people"></div>
 
-function cell(tag, text) {
-  return Object.assign(document.createElement(tag), { textContent: text });
-}
-function table(title, heads, rows) {
-  const section = document.createElement("section");
-  section.append(cell("h2", title));
-  if (!rows.length) {
-    section.append(Object.assign(cell("p", "ما فيه بيانات."), { className: "nothing" }));
-  } else {
-    const body = document.createElement("table");
-    for (const [tag, row] of [["th", heads], ...rows.map((r) => ["td", r])]) {
-      const line = document.createElement("tr");
-      line.append(...row.map((text) => cell(tag, text)));
-      body.append(line);
-    }
-    section.append(body);
-  }
-  $("tables").append(section);
-}
+  <section class="full">
+    <h2>على مدار اليوم</h2>
+    <p class="about" id="hours-about"></p>
+    <div class="columns" id="hours"></div>
+  </section>
 
-const response = await fetch("/api/metrics");
-if (!response.ok) $("top").textContent = "هذي الصفحة تفتح من جهاز السيرفر فقط.";
-else {
-  const data = await response.json();
-  const wait = data.speed.wait;
-  const rated = Object.values(data.ratings).reduce((a, b) => a + b, 0);
-  for (const [value, label] of [
-    [data.calls, "مكالمة مكتملة"],
-    [data.scams ? `${data.fooled} من ${data.scams}` : "-", "انخدعوا بالنصاب"],
-    [rated ? `${data.ratings.real || 0} من ${rated}` : "-", "حسوها حقيقية"],
-    [wait ? seconds(wait.median) : "-", "انتظار الرد، الوسيط"],
-  ]) {
-    const box = document.createElement("div");
-    box.append(cell("b", value), cell("span", label));
-    $("top").append(box);
-  }
-  table("السرعة", ["", "الوسيط", "أبطأ 5%"], Object.entries(data.speed).map(([k, v]) => [AGENTS[k] || k, seconds(v.median), seconds(v.p95)]));
-  table("استهلاك التوكنز", ["", "طلبات", "داخل", "طالع"], Object.entries(data.tokens).map(([k, v]) => [AGENTS[k] || k, number(v.requests), number(v.input), number(v.output)]));
-  table("النماذج", ["", "ردود"], data.models);
-  table("أدوات MCP", ["", "مرات"], data.tools);
-  table("الحماية", ["", "مرات"], data.blocks);
-  table("الأخطاء", ["", "مرات"], data.errors);
-}
-</script>
+  <section class="full">
+    <h2>على مدار الشهر</h2>
+    <p class="about" id="month-about"></p>
+    <div class="legend"><span class="key right">حكموا صح</span><span class="key wrong">حكموا غلط</span></div>
+    <div class="columns" id="month"></div>
+  </section>
+
+  <section>
+    <h2>من الدخول إلى الحكم</h2>
+    <p class="about">كم واحد كمل كل خطوة</p>
+    <div class="bars" id="funnel"></div>
+  </section>
+
+  <section>
+    <h2>أحكامهم</h2>
+    <p class="about" id="verdict-about"></p>
+    <div class="split" id="verdict"></div>
+    <div class="bars" id="outcomes"></div>
+  </section>
+
+  <section>
+    <h2>حسيت إنها مكالمة حقيقية؟</h2>
+    <p class="about" id="survey-about"></p>
+    <div class="split" id="survey"></div>
+    <div class="legend" id="survey-key"><span class="key real">إيه</span><span class="key almost">شوي</span><span class="key fake">لا</span></div>
+  </section>
+
+  <section>
+    <h2>الرصيد والمصروف كله</h2>
+    <p class="about" id="money-about"></p>
+    <div class="bars" id="money"></div>
+  </section>
+
+  <section class="full">
+    <h2>غيّر الحدود</h2>
+    <p class="about">تشتغل من المكالمة الجاية، بدون ما توقف الموقع. اشحن رصيد OpenAI قبل ما ترفع الميزانية.</p>
+    <form class="limits" id="limits">
+      <label>الميزانية كلها، بالدولار<input name="budget" type="number" inputmode="decimal" min="1" max="1000" step="0.5" required></label>
+      <label>دقايق اليوم العادي، للكل<input name="day" type="number" inputmode="numeric" min="0" max="5000" required></label>
+      <label>دقايق كل لاعب في اليوم<input name="player" type="number" inputmode="numeric" min="1" max="120" required></label>
+      <label>يوم النشر<input name="bigDay" type="date"></label>
+      <label>دقايق يوم النشر<input name="bigMinutes" type="number" inputmode="numeric" min="0" max="5000" required></label>
+      <button>احفظ</button>
+    </form>
+    <p class="about" id="limits-said" role="status"></p>
+  </section>
+
+  <section class="full">
+    <h2>القصص اللي غلطوا فيها أكثر</h2>
+    <p class="about">النسبة من اللي لعبوا القصة وحكموا</p>
+    <div class="bars stories" id="stories"></div>
+    <button class="more" id="more" hidden></button>
+  </section>
+
+  <section class="full">
+    <h2>دقايق الصوت كل يوم</h2>
+    <p class="about" id="minutes-about"></p>
+    <div class="columns" id="minutes"></div>
+  </section>
+
+  <section class="full">
+    <h2>توكنز النماذج وتكلفتها</h2>
+    <p class="about" id="text-about"></p>
+    <div class="people small" id="text"></div>
+    <div class="pair">
+      <div><h3>حسب الوكيل</h3><div class="bars" id="text-agents"></div></div>
+      <div><h3>حسب النموذج</h3><div class="bars" id="text-models"></div></div>
+    </div>
+    <h3>التوكنز كل يوم، آخر 30 يوم</h3>
+    <div class="columns" id="text-days"></div>
+  </section>
+
+  <section class="full">
+    <h2>هل الوكلاء يوصلون لبعض؟</h2>
+    <p class="about" id="links-about"></p>
+    <div class="bars" id="links"></div>
+  </section>
+
+  <p class="nothing">العدد بالمتصفحات مو بالأشخاص، ومكالماتك من هذا المتصفح ما تنحسب إلا في الدقايق والتوكنز والمصروف والتواصل بين الوكلاء.</p>
+  <details id="technical">
+    <summary>الأرقام التقنية، لكل المدة</summary>
+    <div class="people small" id="top"></div>
+    <div class="grid" id="lists"></div>
+  </details>
+</main>
+<div class="tip" id="tip" role="status" hidden></div>
+<script type="module" src="dashboard.js"></script>
 </body>
 </html>

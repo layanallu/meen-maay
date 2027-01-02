@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تجربة المكالمة الحية | مين معي؟</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="privacy.css">
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+<main class="paper">
+<h1>تجربة المكالمة الحية</h1>
+<p>تكلم عادي، وقاطع المتصل متى ما بغيت. صوتك يروح لـOpenAI وقت المكالمة، فلا تقول بيانات حقيقية.</p>
+<form id="setup">
+  <label>اسمك <input id="name" maxlength="30" autocomplete="given-name"></label>
+  <label>الصوت
+    <select id="voice">
+      <option value="">يناسب المتصل</option>
+      <optgroup label="رجال">
+        <option value="cedar">Cedar</option><option value="meridian">Meridian</option><option value="stone">Stone</option><option value="vesper">Vesper</option><option value="cinder">Cinder</option><option value="beacon">Beacon</option><option value="ripple">Ripple</option><option value="lino">Lino</option><option value="tanyang">Tanyang</option><option value="orkun">Orkun</option>
+      </optgroup>
+      <optgroup label="نساء">
+        <option value="marin">Marin</option><option value="gleam">Gleam</option><option value="willow">Willow</option><option value="halo">Halo</option><option value="delta">Delta</option><option value="aabha">Aabha</option><option value="nira">Nira</option><option value="senda">Senda</option><option value="bailin">Bailin</option><option value="yaz">Yaz</option>
+      </optgroup>
+    </select>
+  </label>
+  <label>القصة
+    <select id="story">
+      <option value="">عشوائية</option>
+      <option value="delivery_real">رفيق المندوب</option>
+      <option value="bank_rescue">بنك</option><option value="delivery_customs">شحنة</option>
+      <option value="sale_overpaid">إعلان بيع</option><option value="telecom_late">اتصالات</option>
+      <option value="rent_rush">شقة</option><option value="job_laptop">وظيفة</option>
+    </select>
+  </label>
+  <button id="start" class="go">ابدأ المكالمة</button>
+</form>
+<section id="talk" hidden>
+  <p id="state" role="status">يتصل...</p>
+  <meter id="level" min="0" max="0.2" value="0" aria-label="مستوى المايك"></meter>
+  <p id="sms" hidden></p>
+  <button id="stop" class="stop">إنهاء</button>
+</section>
+<p id="result" role="status"></p>
+<div id="words" aria-live="off"></div>
+</main>
+<script type="module" src="live.js"></script>
+</body>
+</html>

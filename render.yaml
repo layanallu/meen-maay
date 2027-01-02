@@ -1,0 +1,37 @@
+# Public hosting on Render: New > Blueprint, then pick this repository. Steps are in docs/DEPLOY.md
+services:
+  - type: web
+    name: meen-maay
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    branch: main
+    autoDeployTrigger: "off"  # An update cuts the calls in progress, so it is started by hand at a quiet hour
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /srv/data
+      sizeGB: 1
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: LLM_CHAIN
+        value: gemini,groq
+      - key: LOGS_DIR
+        value: /srv/data/logs
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: KEEP_DAYS
+        value: "7"
+      - key: CALLS_PER_DAY
+        value: "60"
+      - key: VOICED_CALLS_PER_DAY
+        value: "3"
+      - key: CALLS_PER_HOUR
+        value: "6"
