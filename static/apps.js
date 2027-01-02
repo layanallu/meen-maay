@@ -308,10 +308,12 @@ export const apps = {
       );
     } else if (tip?.kind === "over") {
       box.append(
-        el("div", "tip-card", el("strong", "", tip.back ? "خلصت مكالمات اليوم" : "خلصت كل المكالمات"), el("p", "", tip.why)),
+        el("div", "tip-card", el("strong", "", tip.title), el("p", "", tip.why)),
         ...(tip.back ? [fact("المكالمات ترجع", tip.back)] : []),
         el("p", "", "تقدر تتفرج على الجوال وتفتح تطبيقاته عادي، بس ما راح تجيك مكالمات."),
       );
+    } else if (tip?.kind === "low") {
+      box.append(el("div", "tip-card", el("strong", "", "دقايقك قربت تخلص"), el("p", "", tip.text)));
     } else {
       box.append(
         el("div", "tip-card", el("strong", "", "ما فيه انتظار"), el("p", "", "إذا انشغلت الخطوط، بيجيك هنا كم قدامك وكم باقي.")),

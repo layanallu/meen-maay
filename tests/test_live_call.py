@@ -82,6 +82,7 @@ def gpt(monkeypatch):
         monkeypatch.setattr(live_call, name, value)
     minutes._seats.clear()
     minutes._queue.clear()
+    live_call._refused["until"] = 0
     yield stand_in
     stand_in.server.shutdown()
 
@@ -761,3 +762,67 @@ def test_a_phone_to_look_around_in_needs_no_call(client):
     phone = client.post("/api/phone", json={"name": "سارة"}).json()
     assert phone["identity"]["name"] == "سارة" and phone["chats"] and not store.count_since(0)
     assert client.post("/api/phone", json={"name": "123"}).status_code == 422
+
+
+def test_the_last_minute_is_announced_and_ends_with_a_goodbye(client, gpt, monkeypatch):
+    force(monkeypatch, "bank_scam")
+    models(monkeypatch)
+    monkeypatch.setattr(config, "LIVE_MINUTES_PLAYER", 1 / 60)
+    monkeypatch.setattr(config, "LIVE_SECONDS", 1)
+    monkeypatch.setattr(live_call, "LAST_MINUTE", 0.6)
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        gpt.up()
+        assert until(socket, "low")["seconds"] <= 1
+        gpt.told("لازم تقفل الحين")
+        assert until(socket, "end")["why"] == "time"
+
+
+def test_a_player_with_minutes_left_hears_nothing_about_them(client, gpt, monkeypatch):
+    monkeypatch.setattr(config, "LIVE_SECONDS", 1)
+    call_id = ready(client)
+    with dial(client, call_id) as socket, pytest.raises(WebSocketDisconnect):
+        until(socket, "low")
+
+
+def test_an_answer_says_that_the_call_will_be_short(client, gpt, monkeypatch):
+    body = {"player": PLAYER, "name": "سارة", "live": True}
+    assert client.post("/api/calls", json=body).json()["short"] is None
+    monkeypatch.setattr(config, "LIVE_MINUTES_PLAYER", 2)
+    assert client.post("/api/calls", json=body).json()["short"] == 120
+
+
+def test_an_empty_balance_is_found_out_by_one_player_only(client, gpt, monkeypatch):
+    gpt.refuse = "insufficient_quota"
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        assert until(socket, "end")["why"] == "credit"
+    reply = client.post("/api/calls", json={"player": "someone-else", "name": "سارة", "live": True})
+    assert reply.status_code == 503 and reply.json()["detail"] == "live:credit"
+    live_call._refused["until"] = 0
+    assert client.post("/api/calls", json={"player": "someone-else", "name": "سارة", "live": True}).status_code == 200
+
+
+def test_a_call_goes_on_to_its_verdict_when_the_text_models_run_dry(client, gpt, monkeypatch):
+    """The voice is paid apart from them. What they did is then done by rules, and the score never needed them."""
+    force(monkeypatch, "bank_scam")
+    models(monkeypatch)
+    call_id = ready(client)
+
+    async def dry(*args, **kwargs):
+        raise llm.LLMError("http 402")
+    monkeypatch.setattr(agents, "chat", dry)
+    monkeypatch.setattr(operator_agent, "chat", dry)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        gpt.up()
+        gpt.says("بيوصلك رمز")
+        gpt.delegates()
+        until(socket, "inbox")
+        gpt.hears("الرمز 4 8 2 1")
+        soon(lambda: store.load_call(call_id)["fooled"])
+        socket.send_text("hangup")
+        until(socket, "end")
+    result = client.post(f"/api/calls/{call_id}/end", json={"verdict": "scam"}).json()
+    assert result["outcome"] == "fooled" and result["report"]["tip"] and sms(call_id) == ["code"]

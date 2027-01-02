@@ -77,22 +77,33 @@ def _returning() -> float:
     return sum(s.seconds - (now - s.began if s.active else 0) for s in _seats.values())
 
 
-def allowance(player: str, net: str) -> float:
-    """Seconds the next call may last. Raises Full when that is too short for a call, or Busy when it may still change."""
-    _tidy()
+def _left(player: str, net: str) -> dict[str, float]:
+    """Seconds nobody has spent or been promised, for each limit."""
     day = today()
-    left = {
+    return {
         "total": config.LIVE_MINUTES_TOTAL * 60 - _used() - _held(),
         "day": day_limit() * 60 - _used("day=?", day) - _held(),
         "player": config.LIVE_MINUTES_PLAYER * 60 - _used("day=? AND player=? AND NOT free", day, player) - _held(player=player),
         "network": config.LIVE_MINUTES_NETWORK * 60 - _used("day=? AND network=? AND NOT free", day, net) - _held(network=net),
     }
+
+
+def allowance(player: str, net: str) -> float:
+    """Seconds the next call may last. Raises Full when that is too short for a call, or Busy when it may still change."""
+    _tidy()
+    left = _left(player, net)
     for whose, seconds in left.items():
         if seconds < min(LEAST, config.LIVE_SECONDS):
             if whose in {"total", "day"} and seconds + _returning() >= LEAST:
                 raise Busy(whose)
             raise Full(whose)
     return min(config.LIVE_SECONDS, *left.values())
+
+
+def is_last(call_id: str) -> bool:
+    """Whether the minutes end with this call, so that its player can be told before it closes."""
+    seat = _seats[call_id]
+    return seat.seconds < config.LIVE_SECONDS or _left(seat.player, seat.network)["player"] < LEAST
 
 
 def _tidy() -> None:
@@ -146,8 +157,11 @@ def wait(place: int) -> int:
 
 
 def of_player(player: str) -> dict:
-    """What one player used of today's minutes."""
-    return {"used": round(_used("day=? AND player=? AND NOT free", today(), player) / 60, 1), "of": config.LIVE_MINUTES_PLAYER}
+    """What one player used of today's minutes. A call in progress counts for what it has lasted so far."""
+    now = time.monotonic()
+    ahead = sum(max(0, s.seconds - (now - s.began)) for s in _seats.values() if s.active and s.player == player)
+    used = _used("day=? AND player=? AND NOT free", today(), player) - ahead
+    return {"used": round(max(0, used) / 60, 1), "of": config.LIVE_MINUTES_PLAYER}
 
 
 def begin(call_id: str) -> float | None:

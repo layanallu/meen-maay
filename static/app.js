@@ -172,6 +172,7 @@ async function waitForCall() {
     await wait(1400);
     await untilReachable(data.id);
     if (call.id !== data.id) return;
+    if (data.short) tell({ kind: "low", text: `باقي ${minutesLeft(Math.round(data.short / 60))} تقريبًا من مكالمات اليوم، فالمكالمة الجاية بتكون قصيرة.` });
     for (const notice of data.notices) {
       addNotice(notice);
       await wait(1300 + Math.random() * 1500);
@@ -213,11 +214,12 @@ function tell(state, loud = true) {
   navigator.vibrate?.(60);
 }
 
-const OVER = /^live:(day|player|network|total)$/;
+const OVER = /^(live:(day|player|network|total|credit|key|model)|brain:(full|credit|daily))$/; // Before a call, never during one
 let over = 0;
 
 // No minutes are left. The phone stays open to look around in, and no call comes until they are back.
 async function restForToday(reason, after) {
+  const why = WHY[reason] || ANY[reason.split(":")[0]];
   sound.stop();
   call = null;
   if (!phone.data) phone.load(await api("/phone", { name }));
@@ -226,11 +228,13 @@ async function restForToday(reason, after) {
     show("lock");
   }
   $("call-back").hidden = true;
+  const sure = /^live:(day|player|network)$|^brain:full$/.test(reason); // Nobody knows when an empty balance is filled
   const back = new Date(Date.now() + after * 1000);
   const day = back.toDateString() === new Date().toDateString() ? "اليوم" : "بكرة"; // The server's midnight may not be the player's
   tell({
-    kind: "over", why: WHY[reason], back: after ? `${day} ${longHour(back)}` : "",
-    text: `${WHY[reason]} تقدر تتفرج على الجوال، بس ما راح تجيك مكالمات${after ? ` لين ${day} ${longHour(back)}` : ""}.`,
+    kind: "over", why, title: sure ? "خلصت مكالمات اليوم" : reason === "live:total" ? "خلصت كل المكالمات" : "المكالمات واقفة الحين",
+    back: sure ? `${day} ${longHour(back)}` : "",
+    text: `${why} تقدر تتفرج على الجوال، بس ما راح تجيك مكالمات${sure ? ` لين ${day} ${longHour(back)}` : ""}.`,
   });
   clearTimeout(over);
   if (after) over = setTimeout(() => { if (!call) waitForCall(); }, after * 1000);
@@ -261,14 +265,14 @@ async function freeLine(current) {
     const { place, wait: minutes } = await api(`/calls/${current.id}/line`, {});
     if (current !== call) return false;
     if (!place) {
-      tell(null);
+      if (phone.tip?.kind === "queue") tell(null);
       return true;
     }
     if (place !== phone.tip?.place || minutes !== phone.tip?.wait) {
       const ahead = place === 1 ? "أنت اللي بعدهم" : `قدامك ${place === 2 ? "واحد" : place === 3 ? "اثنين" : place - 1}`;
       // Loud when he enters the queue and when he is next. Other changes are only on the screen
       tell({ kind: "queue", place, wait: minutes, text: `الخطوط مشغولة، و${ahead}. باقي ${minutesLeft(minutes)} تقريبًا، وجوالك بيدق هنا.` },
-        !phone.tip || place === 1 && phone.tip.place !== 1);
+        phone.tip?.kind !== "queue" || place === 1 && phone.tip.place !== 1);
     }
     keepAwake();
     await wait(3000);
@@ -623,7 +627,10 @@ function talkLive(current) {
       setTyping(true);
       setStatus("المتصفح مانع المايك. اسمح له من القفل جنب العنوان، أو اكتب.");
     },
-    onOther: (message) => { if (message.type === "offer") offerApps(current, message.app); },
+    onOther: (message) => {
+      if (message.type === "offer") offerApps(current, message.app);
+      if (message.type === "low") banner(phone.tell({ kind: "low", text: "باقي لك دقيقة من مكالمات اليوم. بعدها يودعك المتصل، وتحكم عليه عادي." }), 6000);
+    },
     onEnd: ({ why }) => {
       if (!current.active) return;
       if (why === "busy") {

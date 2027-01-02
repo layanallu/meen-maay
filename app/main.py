@@ -178,10 +178,12 @@ async def start_call(body: StartRequest, request: Request) -> dict:
     out = voice.blocked() if body.voiced else None
     if out:
         raise HTTPException(503, f"voice:{faults.code(out['error'])}", {"Retry-After": str(out["seconds"])})
-    is_live = body.live and config.LIVE_CALLS
+    is_live, seconds = body.live and config.LIVE_CALLS, None
     if is_live:
+        if refused := live_call.refused():
+            raise HTTPException(503, f"live:{refused[0]}", {"Retry-After": str(refused[1])})
         try:
-            minutes.allowance(body.player, minutes.network(limits.visitor(request)))
+            seconds = minutes.allowance(body.player, minutes.network(limits.visitor(request)))
         except minutes.Busy:
             pass  # His phone stays quiet until a call in progress gives its minutes back
         except minutes.Full as exc:
@@ -203,7 +205,9 @@ async def start_call(body: StartRequest, request: Request) -> dict:
     card = state["card"]
     # The truth stays on the server until the player gives a verdict.
     return {"id": state["id"], "opening": state["turns"][0]["text"], "voice": card["voice"],
-            "voiceGender": card["gender"], "notices": card["notices"], "phone": phone.build(name, card, state.get("address", "unknown"))}
+            "voiceGender": card["gender"], "notices": card["notices"],
+            "short": round(seconds) if seconds and seconds < config.LIVE_SECONDS else None,  # Too few minutes are left for a whole call
+            "phone": phone.build(name, card, state.get("address", "unknown"))}
 
 
 @app.post("/api/calls/{call_id}/answer")

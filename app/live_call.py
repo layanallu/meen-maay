@@ -30,6 +30,10 @@ GONE = 10  # No sound at all from the page: it was closed, or the phone put it t
 SHOWN = 6  # The page normally says when a message shows up. Without that, he is told to ask
 ANSWER_SOON = 4  # He asked for something and still hears nothing, so he learns that it is being worked on
 ANSWER_BY = 11  # Every request has its final answer by now, whatever happened to the operator
+LAST_MINUTE = 60  # The player is told when this much is left of the day's minutes
+FAREWELL = 15  # Before the cut the caller says goodbye, whatever they are talking about
+SENTENCE = 4  # A sentence that is being spoken at the cut may still end
+REST = 300  # After the voice service refused for a reason that waiting does not fix, no phone rings for this long
 READ_LIMIT = 3  # What a closing call still waits for
 FAILED = {"down", "policy", "credit", "key", "model", "limit"}
 
@@ -49,6 +53,7 @@ CORRECT = {
     "knows_the_code": "ما تعرف الرمز اللي وصله، فلا تقول أي رقم على إنه هو.",
 }
 _calls: dict[str, "Call"] = {}
+_refused = {"why": "", "until": 0.0}
 
 
 class Call:
@@ -62,7 +67,7 @@ class Call:
         self.since = {"player": 0.0, "caller": 0.0}
         self.word_at = {"player": 0.0, "caller": 0.0}
         self.nudged = self.bye = self.stuck = None
-        self.wrapped = False
+        self.wrapped = self.last = self.warned = self.farewell = False
         self.steered = ""
         self.player_turns = 0
         self.unread: list[str] = []  # Replies the watcher has not read
@@ -374,8 +379,15 @@ class Call:
             await self.finish_turns()
             now = time.monotonic()
             last = max(self.player_at, self.caller_at)
-            if now - self.began > self.seconds:
+            left = self.seconds - (now - self.began)
+            if left < 0 and (now - last > 0.7 or left < -SENTENCE):
                 return "time"
+            if self.last and not self.warned and left < LAST_MINUTE:
+                self.warned = True
+                await live.tell(self.socket, {"type": "low", "seconds": round(left)})
+            if not self.farewell and left < min(FAREWELL, self.seconds / 8):
+                self.farewell = True
+                await self.steer("لازم تقفل الحين. اعتذر منه بكلامك بجملة وحدة قصيرة، وآخرها «مع السلامة».")
             if now - self.sound > GONE:
                 return "gone"
             if self.bye and now - max(self.bye, last) > BYE or self.stuck and now - max(self.stuck, self.player_at) > STUCK:
@@ -431,6 +443,12 @@ def _extra(state: dict) -> str:
     return f"\n# خطتك، وهي مرنة\n{plan}\nاليوم {scenarios.DAYS[now.weekday()]}، والساعة {now:%I:%M} {agents._part_of_day(now.hour)}.{late}"
 
 
+def refused() -> tuple[str, int] | None:
+    """Why the voice service turns every call away, and for how long nobody tries again. An empty balance is found out by one player, not by all."""
+    left = _refused["until"] - time.monotonic()
+    return (_refused["why"], int(left) + 1) if left > 0 else None
+
+
 def running(call_id: str) -> bool:
     return call_id in _calls
 
@@ -456,6 +474,7 @@ async def serve(socket: WebSocket, call_id: str, lock: asyncio.Lock, close_call,
     if seconds is None:
         return await socket.close(4409)
     call = Call(socket, call_id, lock, seconds)
+    call.last = minutes.is_last(call_id)
     call.card = state["card"]
     _calls[call_id] = call
     why, started = "down", None
@@ -487,6 +506,8 @@ async def serve(socket: WebSocket, call_id: str, lock: asyncio.Lock, close_call,
     finally:
         used = time.monotonic() - started if started else 0
         failed = why in FAILED
+        if why in {"credit", "key", "model"}:
+            _refused.update(why=why, until=time.monotonic() + REST)
         try:
             await live.tell(socket, {"type": "end", "why": why})
             if not failed:

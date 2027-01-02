@@ -2,6 +2,7 @@
 import base64
 import json
 import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,6 +64,9 @@ def test_voice_goes_both_ways_and_the_bill_is_shown(openai):
         assert "رمز" in until(socket, "sms")["text"]
         socket.send_bytes(b"\x01\x02" * 960)
         assert socket.receive_bytes() == b"\x01\x02" * 960
+        limit = time.time() + 3
+        while openai[-1]["type"] != "session.instructions.append" and time.time() < limit:
+            time.sleep(0.01)  # The request is answered a moment after the sound
         socket.send_text("hangup")
         end = until(socket, "end")
     assert end["why"] == "hangup" and end["legit"] is False and end["cost"] < 0.01
