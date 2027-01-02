@@ -7,7 +7,7 @@ const WHY = {
   key: "مفتاح OpenAI ناقص أو غلط. قفل البرنامج وشغله من جديد بـ --live.",
   credit: "رصيد OpenAI خلص أو ما انشحن للحين.",
   model: "حسابك في OpenAI ما يقدر يستخدم هذا النموذج.",
-  voice: "هذا الصوت للحين ما جهز. انتظر دقيقة وجرب، وإذا ما ضبط أرسل لي اللي مكتوب في الترمنال.",
+  voice: "هذا الصوت للحين ما جهز. انتظر دقيقة وجرب مرة ثانية.",
   limit: "وصلت حد OpenAI. جرب بعد دقيقة.",
   policy: "OpenAI وقف الكلام لأنه شافه مخالف. علمني أي قصة كانت.",
   down: "انقطع الاتصال مع OpenAI.",
@@ -88,7 +88,7 @@ $("setup").addEventListener("submit", (event) => {
       done(WHY.mic);
     },
     onOther: (message) => {
-      if (message.type === "error") problem = WHY[message.reason] || WHY.down;
+      if (message.type === "error") problem = [WHY[message.reason] || WHY.down, message.detail].filter(Boolean).join(" ");
       if (message.type !== "sms") return;
       note("note", `وصلت رسالة من ${message.from}: ${message.text}`);
       $("sms").textContent = `${message.from}\n${message.text}`;

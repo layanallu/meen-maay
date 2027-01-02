@@ -163,12 +163,12 @@ def test_voices_are_made_once_and_used(monkeypatch, tmp_path):
     courier = scenarios.cast("delivery_real", "سارة")
     assert live.voice_for(courier) == "cedar"
     asyncio.run(voices.make())
-    assert live.voice_for(courier) == "rafiq-1" and len(asked) == len(voices.DESIGNS)
-    assert all(body["type"] == "prompt" and len(body["script_hint"]) <= 2000 for body in asked)
-    start = live.start_message(courier, "سارة", "rafiq-1")
+    assert live.voice_for(courier) == "rafiq-2" and len(asked) == len(voices.DESIGNS) + 1
+    assert all(body["type"] == "prompt" and len(body.get("script_hint", "")) <= 2000 for body in asked)
+    start = live.start_message(courier, "سارة", "rafiq-2")
     assert start["session"]["audio"]["output"]["voice"] == {"id": "voice_1"}
     assert live.start_message(courier, "سارة", "cedar")["session"]["audio"]["output"]["voice"] == "cedar"
     voices._made.clear()  # A restart reads them back, and only the one that failed is asked for again
     asyncio.run(voices.make())
-    assert voices.made("rafiq-1") and not voices.made("saudi-3") and len(asked) == len(voices.DESIGNS) + 1
+    assert voices.made("rafiq-2") and not voices.made("saudi-3") and len(asked) == len(voices.DESIGNS) + 3 and "400" in voices.why_missing("saudi-3")
     server.shutdown()

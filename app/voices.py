@@ -4,6 +4,7 @@ The built-in Indian voices are both women's, so the courier needs his own. Until
 the caller uses a built-in one.
 """
 
+import asyncio
 import hashlib
 import logging
 
@@ -32,9 +33,9 @@ SAUDI = (
 )
 # name: (description, lines that guide it)
 DESIGNS = {
-    "rafiq-1": (COURIER.format(who="In his late twenties, with a light, slightly high voice, quick and eager."), COURIER_LINES),
     "rafiq-2": (COURIER.format(who="In his forties, with a warm, medium-low, slightly rough voice, patient and friendly."), COURIER_LINES),
-    "rafiq-3": (COURIER.format(who="In his thirties, with a nasal, energetic voice, hurried because he is driving between houses."), COURIER_LINES),
+    "rafiq-4": (COURIER.format(who="In his fifties, with a deep, warm, slightly rough voice, unhurried and kind. His accent is very strong, "
+                                   "stronger than his years in Riyadh would suggest."), COURIER_LINES),
     "saudi-1": (SAUDI.format(who="man in his mid twenties", how="Bright, fast and playful, with a smile in the voice and quick changes of pitch."),
                 "هلا والله! شف، أنا توني طالع من الدوام والدنيا زحمة، بس قلت أكلمك قبل لا يروح علي. لا والله؟ هههه، عليك نور. طيب وش رايك، نخلصها الحين؟"),
     "saudi-2": (SAUDI.format(who="man in his late fifties", how="Deep, slow and weathered, with long vowels, calm pauses and quiet authority."),
@@ -43,6 +44,8 @@ DESIGNS = {
                 "هلا هلا، كيف الحال؟ لا لحظة، خلني أشوف. إيه لقيتها. والله معليش على الإزعاج، بس الموضوع ما ياخذ دقيقة. أما عاد! طيب، وش تبيني أسوي؟"),
 }
 _made: dict[str, str] = {}
+_why: dict[str, str] = {}  # Why a voice is still missing, for the trial page
+_making = asyncio.Lock()
 
 
 def _key(name: str) -> str:
@@ -52,26 +55,43 @@ def _key(name: str) -> str:
 
 async def make() -> None:
     """Make the voices that are still missing. Runs beside the server, which does not wait for it."""
-    saved = store.settings()
-    _made.update({name: saved[_key(name)] for name in DESIGNS if _key(name) in saved})
-    async with httpx.AsyncClient(timeout=60, headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"}) as client:
-        for name in DESIGNS:
-            if name in _made:
-                continue
-            description, lines = DESIGNS[name]
-            try:
-                answer = await client.post(config.VOICES_URL, json={
-                    "type": "prompt", "model": "auto", "name": f"meen-maay {name}", "prompt": description, "script_hint": lines})
-                answer.raise_for_status()
-                _made[name] = str(answer.json()["id"])
-            except httpx.HTTPStatusError as exc:
-                log.warning("voices: %s was not made, %s %s", name, exc.response.status_code, exc.response.text[:200])
-                if exc.response.status_code in {401, 403, 404, 429}:
-                    return  # The rest would be refused too. The next start tries again
-            except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-                log.warning("voices: %s was not made, %s", name, type(exc).__name__)
-            else:
-                store.save_settings({_key(name): _made[name]})
+    if _making.locked():
+        return
+    async with _making:
+        saved = store.settings()
+        _made.update({name: saved[_key(name)] for name in DESIGNS if _key(name) in saved})
+        async with httpx.AsyncClient(timeout=150, headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"}) as client:
+            for name in DESIGNS:
+                if name not in _made and not await _ask(client, name):
+                    return  # Every other one would be refused too
+
+
+async def _ask(client: httpx.AsyncClient, name: str) -> bool:
+    """Two tries, the second without the lines, in case those were the problem. False when asking for more is useless."""
+    description, lines = DESIGNS[name]
+    body = {"type": "prompt", "model": "auto", "name": f"meen-maay {name}", "prompt": description}
+    for extra in ({"script_hint": lines}, {}):
+        try:
+            answer = await client.post(config.VOICES_URL, json=body | extra)
+            answer.raise_for_status()
+            _made[name] = str(answer.json()["id"])
+        except httpx.HTTPStatusError as exc:
+            _why[name] = f"{exc.response.status_code} {exc.response.text[:300]}"
+            log.warning("voices: %s was not made, %s", name, _why[name])
+            if exc.response.status_code in {401, 403, 404, 429}:
+                return False
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            _why[name] = type(exc).__name__
+            log.warning("voices: %s was not made, %s", name, _why[name])
+        else:
+            store.save_settings({_key(name): _made[name]})
+            _why.pop(name, None)
+            return True
+    return True
+
+
+def why_missing(name: str) -> str:
+    return _why.get(name, "")
 
 
 def made(name: str) -> bool:
