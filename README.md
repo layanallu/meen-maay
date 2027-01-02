@@ -85,6 +85,8 @@ No keys? Add `--demo` to the last line to look around with written lines.
 
 The caller competes with the player while the other four cooperate. Agents share one typed state in LangGraph instead of messaging each other. The final score is **not** an agent: code computes it from facts, so no model can argue its way to a result.
 
+**The live call.** With `LIVE_CALLS=1`, the caller's ears and voice are OpenAI's GPT-Live, so either side can cut in at any moment. It only talks. When it needs something done, it signals the operator, which reads the conversation, decides what to send and sends it through MCP. The caller is then told what really happened, and that the message has arrived. The watcher reads each reply while the call goes on, and the score is still computed by code. Numbers are hidden before anything is saved or sent to another model.
+
 The simulated phone has an app called **الكواليس** that shows the agents working live:
 
 <div align="center">
@@ -214,6 +216,12 @@ flowchart LR
 | `VOICED_CALLS_PER_DAY` | `0` | How many of them get the Saudi voice. Later players can read the caller instead |
 | `CLIENT_IP_HEADER` | `x-forwarded-for` | Where the host reports the visitor's address. Name only a header that visitors cannot set |
 | `ADMIN_KEY` | empty | Opens the dashboard from another machine, at `/dashboard.html#key` |
+| `LIVE_CALLS` | `0` | `1` makes the live call the normal call: both sides talk at once through GPT-Live. Needs `OPENAI_API_KEY` |
+| `LIVE_LINES` | `3` | Live calls at the same moment. Later players wait, and their phone rings when a line is free |
+| `LIVE_MINUTES_TOTAL`, `_DAY` | `280`, `50` | Live minutes for everyone, in all and each day |
+| `LIVE_BIG_DAY`, `LIVE_MINUTES_BIG_DAY` | empty, `100` | A date with its own daily minutes, such as the day of a post |
+| `LIVE_MINUTES_PLAYER`, `_NETWORK` | `10`, `20` | Live minutes a day for one browser, and for one network |
+| `LIVE_SECONDS` | `300` | The longest live call. The caller starts saying goodbye a minute earlier |
 | `CONTACT_EMAIL` | empty | Shown on the privacy page |
 | `KEEP_DAYS` | `0` | Deletes older calls, logs and voice files, at startup and every six hours. `0` keeps everything |
 
@@ -283,7 +291,7 @@ Pattern matching does not catch every injection, which is why the output filter 
 
 ## Monitoring and logging
 
-- **Dashboard** at `http://localhost:8000/dashboard.html`: speed per agent, tokens, models, tool calls, blocked attempts and errors.
+- **Host page** at `http://localhost:8000/dashboard.html`: visitors, calls, live minutes, right and wrong verdicts, the survey, and the stories that fool people most. Under it, speed per agent, tokens, models, tool calls, blocked attempts and errors.
 - **`logs/`**: one readable file per call, created as you play and ignored by Git.
 - **الكواليس**, on the simulated phone: the live agent map shown above. It can replay a call slowly.
 - **التوكنز**, on the simulated phone: today's tokens per agent and per model.
@@ -347,6 +355,10 @@ meen-maay/
 │   ├── tools.py          MCP client and permissions per agent
 │   ├── knowledge.py      Retrieval over knowledge/
 │   ├── llm.py            Model chain, failover and racing
+│   ├── live_call.py      The live call: GPT-Live speaks, the agents here watch, act and score
+│   ├── live.py           GPT-Live session, role and voices, and the trial page
+│   ├── minutes.py        Live minutes, lines and the queue
+│   ├── insights.py       The host's daily counts, without names
 │   ├── voice.py          Speech in and out
 │   ├── scenarios.py      Scenario loading and casting
 │   ├── phone.py          Content of the simulated phone, and how its apps follow the call

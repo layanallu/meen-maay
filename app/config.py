@@ -16,6 +16,7 @@ def _load_providers() -> dict[str, dict]:
     return {
         name: {**item, "name": name,
                "key": os.getenv(item["key_env"], "").strip(),
+               **({"rpm": int(rpm)} if (rpm := os.getenv(f"{name.upper()}_RPM", "").strip()) else {}),
                "model": os.getenv(f"{name.upper()}_MODEL", "").strip() or item["model"]}
         for name, item in catalogue.items()
     }
@@ -63,11 +64,21 @@ CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 # Calls, logs and voice files older than this are deleted at startup and every few hours. 0 keeps everything.
 KEEP_DAYS = int(os.getenv("KEEP_DAYS", "0"))
 
-# The live call, where the caller hears and talks at the same time. Only a trial page uses it for now.
+# The live call, where the caller hears and talks at the same time. OpenAI bills it by the second.
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 LIVE_MODEL = os.getenv("LIVE_MODEL", "gpt-live-1.2").strip()
 LIVE_URL = os.getenv("LIVE_URL", "wss://api.openai.com/v1/live/sessions").strip()
-LIVE_SECONDS = int(os.getenv("LIVE_SECONDS", "180"))  # It is billed by the second, so every call has an end
+# 1 gives players live calls. 0 keeps the earlier way: speech to text, a text model, then a voice.
+LIVE_CALLS = os.getenv("LIVE_CALLS", "0").strip() == "1"
+LIVE_SECONDS = int(os.getenv("LIVE_SECONDS", "300"))  # The caller wraps up a minute earlier, so this cut is rarely reached
+LIVE_LINES = int(os.getenv("LIVE_LINES", "3"))  # Calls at the same moment. Others wait in a queue
+# Minutes of live calls. The total covers the whole prepaid credit and never resets, so raise it after adding credit.
+LIVE_MINUTES_TOTAL = float(os.getenv("LIVE_MINUTES_TOTAL", "280"))
+LIVE_MINUTES_DAY = float(os.getenv("LIVE_MINUTES_DAY", "50"))
+LIVE_BIG_DAY = os.getenv("LIVE_BIG_DAY", "").strip()  # A date such as 2027-01-20, when more people are expected
+LIVE_MINUTES_BIG_DAY = float(os.getenv("LIVE_MINUTES_BIG_DAY", "100"))
+LIVE_MINUTES_PLAYER = float(os.getenv("LIVE_MINUTES_PLAYER", "10"))  # A day, for one browser
+LIVE_MINUTES_NETWORK = float(os.getenv("LIVE_MINUTES_NETWORK", "20"))  # A day, for one address, which a family or a mobile network shares
 
 MAX_TURNS = 22
 MAX_TEXT = 400

@@ -1,6 +1,7 @@
 """A spoken call with one model that hears and talks at the same time, so either side can cut in.
 
-For now this is a trial page on the computer running the server. Calls here are not scored or saved.
+Here are the caller's role and the trial page on the computer running the server, whose calls are not scored or saved.
+The real game's calls are in live_call.py.
 The browser talks to this server only. The key, the instructions and the time limit never leave it.
 """
 
@@ -32,8 +33,10 @@ SOCIAL = (
 )
 
 
-def instructions(card: dict, name: str) -> str:
-    """The caller's role, written for a voice. The card is the same one the normal call uses."""
+def instructions(card: dict, name: str, served: bool = False) -> str:
+    """The caller's role, written for a voice. The card is the same one the normal call uses.
+
+    served: an operator stands behind the caller and sends his messages."""
     female = card["gender"] == "female"
     lines = [
         "# الموقف",
@@ -65,26 +68,41 @@ def instructions(card: dict, name: str) -> str:
     ]
     lines.append("أنت صادق، فلا تطلب رمز ولا فلوس ولا رقم هوية ولا آيبان." if card["legit"] else
                  "اطلب اللي في هدفك بس، وتقبل الرفض الثاني بهدوء وودعه.")
-    lines.append("ما عندك نظام ولا أحد تراجعه، فجاوب دايم بنفسك من اللي تعرفه.")
+    if not served:
+        lines.append("ما عندك نظام ولا أحد تراجعه، فجاوب دايم بنفسك من اللي تعرفه.")
+        return "\n".join(lines)
+    lines += [
+        "# إرسال الرسايل",
+        "وراك زميل يرسل الرسايل لجوال الشخص. إذا احتجت ينرسل له شي من موضوعك، مثل رمز أو موقع أو رقم حساب أو تأكيد، "
+        "أو قال إن الرسالة ما وصلته، فوّض الطلب لزميلك على طول وكمّل كلامك عادي.",
+        "لا تقول إن الرسالة وصلت إلا بعد ما يجيك خبرها. قبلها قل إنها في الطريق بكلامك. وإذا قال لك إنها ما انرسلت، كمّل بدونها.",
+        "غير الرسايل ما عندك أحد تراجعه، فجاوب بنفسك من اللي تعرفه.",
+        "# النهاية",
+        "إذا خلص الموضوع أو ودّعك، ودّعه بجملة قصيرة آخرها «مع السلامة» واسكت. ولا تودعه وهو يسأل أو يكلمك.",
+    ]
     return "\n".join(lines)
 
 
-def start_message(card: dict, name: str, voice: str) -> dict:
+def voice_for(card: dict) -> str:
+    return "marin" if card["gender"] == "female" else "cedar"
+
+
+def start_message(card: dict, name: str, voice: str, served: bool = False, extra: str = "") -> dict:
     greet = f"ابدأ أنت المكالمة الحين. قل: «{card['opening']}» وبعدها اسكت واسمع رده."
     return {"type": "session.start", "session": {
-        "model": config.LIVE_MODEL, "instructions": instructions(card, name),
+        "model": config.LIVE_MODEL, "instructions": instructions(card, name, served) + extra,
         "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": voice}},
         "delegation": {"type": "client"},
         "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": greet}]}]}}
 
 
-def _allowed(socket: WebSocket) -> bool:
-    """Only this computer, and only from this server's own page. Another website open in the browser must not spend the credit."""
+def own_page(socket: WebSocket) -> bool:
+    """Only from this server's own page. Another website open in the browser must not spend the credit."""
     origin = urlsplit(socket.headers.get("origin", "")).netloc
-    return limits.is_local(socket) and origin == socket.headers.get("host", "")
+    return bool(origin) and origin in {socket.headers.get("host", ""), socket.headers.get("x-forwarded-host", "")}
 
 
-def _reason(error: dict) -> str:
+def reason(error: dict) -> str:
     text = f"{error.get('code', '')} {error.get('type', '')} {error.get('message', '')}".lower()
     for code, words in {"credit": ("credit", "quota", "billing"), "key": ("api_key", "api key", "auth"),
                         "policy": ("moderation", "policy", "content"), "model": ("model",), "limit": ("rate",)}.items():
@@ -129,7 +147,7 @@ async def _talk(socket: WebSocket, line, card: dict) -> str:
         elif kind == "error":
             error = event.get("error") or {}
             log.warning("live: %s %s", error.get("code"), str(error.get("message"))[:200])
-            await socket.send_json({"type": "error", "reason": _reason(error)})
+            await socket.send_json({"type": "error", "reason": reason(error)})
         elif kind == "session.closed":
             return f"closed:{event.get('reason', '')}"
     return "closed"
@@ -137,7 +155,7 @@ async def _talk(socket: WebSocket, line, card: dict) -> str:
 
 async def call(socket: WebSocket) -> None:
     await socket.accept()
-    if not _allowed(socket):
+    if not (limits.is_local(socket) and own_page(socket)):  # A trial for this computer alone
         return await socket.close(4403)
     if not config.OPENAI_API_KEY:
         await socket.send_json({"type": "error", "reason": "key"})
@@ -146,7 +164,7 @@ async def call(socket: WebSocket) -> None:
     card_id = asked.get("story") if asked.get("story") in scenarios.load_all() else random.choice(list(scenarios.load_all()))
     name = "".join(c for c in asked.get("name", "") if c.isalpha() or c == " ").strip()[:30] or "سارة"
     card = scenarios.cast(card_id, name)
-    voice = asked.get("voice") if asked.get("voice") in VOICES else "marin" if card["gender"] == "female" else "cedar"
+    voice = asked.get("voice") if asked.get("voice") in VOICES else voice_for(card)
     started, why = None, "down"
     try:
         async with websockets.connect(config.LIVE_URL, additional_headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
@@ -155,7 +173,7 @@ async def call(socket: WebSocket) -> None:
             async with asyncio.timeout(15):
                 while (first := json.loads(await line.recv())).get("type") != "session.started":
                     if first.get("type") in {"error", "session.closed"}:
-                        await socket.send_json({"type": "error", "reason": _reason(first.get("error") or {})})
+                        await socket.send_json({"type": "error", "reason": reason(first.get("error") or {})})
                         return
             started = time.monotonic()
             await socket.send_json({"type": "ready", "caller": card["caller"], "voice": voice, "limit": config.LIVE_SECONDS})
@@ -169,13 +187,13 @@ async def call(socket: WebSocket) -> None:
                 await line.send(json.dumps({"type": "session.close"}))
     except websockets.InvalidStatus as exc:
         status = exc.response.status_code
-        await _tell(socket, {"type": "error", "reason": {401: "key", 403: "model", 404: "model", 402: "credit", 429: "limit"}.get(status, "down")})
+        await tell(socket, {"type": "error", "reason": {401: "key", 403: "model", 404: "model", 402: "credit", 429: "limit"}.get(status, "down")})
     except (WebSocketDisconnect, websockets.WebSocketException, OSError, TimeoutError) as exc:
         log.warning("live: %s", type(exc).__name__)
-        await _tell(socket, {"type": "error", "reason": "down"})
+        await tell(socket, {"type": "error", "reason": "down"})
     finally:
         seconds = round(time.monotonic() - started) if started else 0
-        await _tell(socket, {"type": "end", "why": why, "seconds": seconds, "cost": round(seconds / 60 * PER_MINUTE, 3),
+        await tell(socket, {"type": "end", "why": why, "seconds": seconds, "cost": round(seconds / 60 * PER_MINUTE, 3),
                              "legit": card["legit"], "giveaway": card["giveaway"]} if started else {"type": "end", "why": why, "seconds": 0})
         try:
             await socket.close()
@@ -183,7 +201,7 @@ async def call(socket: WebSocket) -> None:
             pass
 
 
-async def _tell(socket: WebSocket, message: dict) -> None:
+async def tell(socket: WebSocket, message: dict) -> None:
     try:
         await socket.send_json(message)
     except (RuntimeError, WebSocketDisconnect):

@@ -67,6 +67,9 @@ class CallState(TypedDict, total=False):
     review_note: str
     reviews: int
     fault: str
+    live: bool
+    live_seconds: float
+    host: bool
 
 
 # Kept from before the first guess, so a better reading can count again from the same place

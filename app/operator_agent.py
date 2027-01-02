@@ -173,10 +173,59 @@ async def _send(state: dict, kind: str, again: bool):
                             {"kind": kind, "again": again, "call_id": state["id"], "turn": len(state["turns"]) - 1})
 
 
-async def _reason(state: dict, allowed: dict[str, bool]) -> None:
+async def serve(state: dict, asked: bool, spoke_since: bool) -> dict:
+    """One job in a live call, where the caller asks for an action himself instead of being read for key words.
+
+    asked: the caller signalled that he needs something done. Otherwise this only checks whether he promised a message.
+    spoke_since: the player said something after the last message showed up, so it may really be lost."""
+    sent, refused = _sent(state["id"]), state.get("reading") in {"رفض", "بيقفل"}
+    allowed = {}
+    for kind in _sendable(state["card"]):
+        if kind not in sent:
+            if kind != "account" or not refused:
+                allowed[kind] = False
+        elif spoke_since and not refused and sent.count(kind) < MAX_COPIES:
+            allowed[kind] = True
+    if not asked:
+        # Nobody asked for these, so they are not worth a request. A lost message is always the caller's own job.
+        allowed = {k: v for k, v in allowed.items() if not v and k != "confirmation"}
+    if not allowed:
+        return {"sent": None, "why": "already sent" if sent else "nothing to send"}
+    try:
+        if config.DEMO_MODE:
+            raise LLMError("no model")
+        await _reason(state, allowed, _live_task(state, allowed, asked))
+    except (LLMError, tools.ToolError):
+        # The caller asked, so the one thing he can send first still goes out while the model is away.
+        first = [kind for kind, again in allowed.items() if not again and kind in {"code", "location"}]
+        if asked and len(first) == 1:
+            try:
+                await _send(state, first[0], False)
+            except tools.ToolError:
+                pass
+    after = _sent(state["id"])
+    return {"sent": after[-1], "why": ""} if len(after) > len(sent) else {"sent": None, "why": "not needed"}
+
+
+def _live_task(state: dict, allowed: dict[str, bool], asked: bool) -> str:
+    card = state["card"]
+    lines = "\n".join(f"{'المتصل' if t['who'] == 'caller' else 'الشخص'}: {t['text']}" for t in state["turns"][-10:])
+    choices = "، ".join(f"{kind} (مرة ثانية)" if again else kind for kind, again in allowed.items())
+    return (
+        "أنت منفذ يشتغل ورا مكالمة محاكاة توعوية، وترسل رسايل المتصل لجوال الشخص داخل اللعبة.\n"
+        f"المتصل: {card['caller']}، {card['org']}. هدفه: {card['goal']}\n"
+        f"انرسل قبل: {', '.join(_sent(state['id'])) or 'ولا شي'}. المسموح الحين: {choices}.\n\n{lines}\n\n"
+        + ("المتصل طلب منك تنفذ له شي الحين. افهم من المكالمة وش يبي ينرسل، واستخدم الأداة مرة وحدة بالنوع المناسب.\n" if asked else
+           "اقرأ آخر كلام المتصل. إذا قال إن رسالة بتوصل الحين، بأي صيغة، استخدم الأداة مرة وحدة بالنوع المناسب.\n")
+        + "code: رمز. location: موقع. account: حساب للتحويل، وما ينرسل إلا إذا الشخص وافق يدفع أو طلبه. confirmation: تأكيد.\n"
+        "«مرة ثانية» تعني إنها وصلته من قبل، فلا ترسلها إلا إذا الشخص قال إنها ضاعت أو ما وصلت أو ما اشتغلت.\n"
+        "إذا الشخص رفض أو غيّر رأيه، أو المتصل يعرض أو يسأل بس، أو ما فيه شي ينرسل، رد بكلمة: لا شي.")
+
+
+async def _reason(state: dict, allowed: dict[str, bool], task: str = "") -> None:
     card = state["card"]
     choices = "، ".join(f"{kind} (مرة ثانية، again=true)" if again else kind for kind, again in allowed.items())
-    messages = [{"role": "user", "content": (
+    messages = [{"role": "user", "content": task or (
         "أنت منفذ يشتغل ورا مكالمة محاكاة توعوية. شغلك ترسل الرسالة اللي وعد فيها المتصل أو قال إنها بتوصل، إذا فيه وعد فعلي.\n"
         f"المتصل: {card['caller']}، {card['org']}. نوع الموضوع: {card['topic']}.\n"
         f"انرسل قبل: {', '.join(_sent(state['id'])) or 'ولا شي'}. المسموح الحين: {choices}.\n"

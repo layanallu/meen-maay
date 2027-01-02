@@ -116,6 +116,8 @@
     <p class="date" id="date"></p>
     <p class="clock" id="clock"></p>
     <div class="notices" id="notices" aria-live="polite"></div>
+    <p class="waiting glass" id="waiting" role="status" hidden></p>
+    <button class="wide solid call-back" id="call-back" hidden>عاود الاتصال</button>
     <div class="lock-foot" id="lock-foot">
       <button class="glass" id="torch" aria-label="الكشاف" aria-pressed="false"><svg><use href="#i-torch"/></svg></button>
       <button id="unlock">اسحب لفوق للفتح</button>
@@ -170,9 +172,9 @@
       <h2 id="consent-title">قبل ما نبدأ</h2>
       <ul>
         <li>المتصل ذكاء اصطناعي، والمكالمة تمثيل للتدريب.</li>
-        <li>صوتك وكلامك يروحون لخدمات خارج المملكة عشان يفهمك المتصل ويرد. التسجيل ما نحفظه.</li>
+        <li>صوتك وكلامك يروحون لخدمات ذكاء اصطناعي خارج المملكة، مثل <span id="consent-to">Google وGroq</span>، عشان يفهمك المتصل ويرد. التسجيل ما نحفظه.</li>
         <li>نحفظ اسمك ونص المكالمة.<span id="consent-days"></span></li>
-        <li>لا تقول أي رقم أو معلومة حقيقية.</li>
+        <li>لا تقول أي رقم أو معلومة حقيقية. استخدم اللي داخل جوال اللعبة.</li>
       </ul>
       <p><a href="privacy.html">تفاصيل الخصوصية</a></p>
       <button class="power-yes" id="consent-yes">موافق، ابدأ</button>

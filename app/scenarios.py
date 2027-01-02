@@ -103,7 +103,7 @@ def cast(card_id: str, player_name: str) -> dict:
     decoy = random.choice([t for t in topics() if t != card["topic"]])
     own = card.get("notice") or topics()[card["topic"]]["notice"]
     other = _pick(decoy)
-    notices = [_fill(own, slots), _fill(topics()[decoy]["notice"], other)]
+    notices = [_fill(own, slots), _fill(topics()[decoy]["notice"], {**ids, **other})]
     public = {key:slots[key] for key in topics()[card["topic"]]["vars"]}
     if card_id == "job_move":
         public["day1"] = slots["day1"]

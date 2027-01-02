@@ -28,6 +28,25 @@ CREATE TABLE IF NOT EXISTS events (
     detail TEXT NOT NULL,
     created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS live_use (
+    call_id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    player TEXT,
+    network TEXT,
+    seconds REAL NOT NULL,
+    free INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS visitors (
+    player TEXT PRIMARY KEY,
+    tried INTEGER NOT NULL DEFAULT 0,
+    seen REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tally (
+    day TEXT NOT NULL,
+    name TEXT NOT NULL,
+    count REAL NOT NULL,
+    PRIMARY KEY (day, name)
+);
 CREATE INDEX IF NOT EXISTS idx_calls_player ON calls(player, created);
 CREATE INDEX IF NOT EXISTS idx_events_call ON events(call_id, id);
 """
@@ -107,8 +126,12 @@ def count_since(moment: float, voiced: bool = False) -> int:
 
 
 def forget(days: int) -> int:
-    """Delete calls older than this many days, with everything recorded about them."""
+    """Delete calls older than this many days, with everything recorded about them.
+
+    The daily counts stay, because they hold no names, words or ids."""
     before = time.time() - days * 86400
     with _db() as db:
+        db.execute("DELETE FROM visitors WHERE seen < ?", (before,))
+        db.execute("UPDATE live_use SET player=NULL, network=NULL WHERE day < ?", (time.strftime("%Y-%m-%d", time.localtime(before)),))
         db.execute("DELETE FROM events WHERE call_id IN (SELECT id FROM calls WHERE created < ?)", (before,))
         return db.execute("DELETE FROM calls WHERE created < ?", (before,)).rowcount

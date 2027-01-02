@@ -288,7 +288,7 @@ async function realMic() {
   return (real.find((d) => d.groupId === usual?.groupId) || real[0])?.deviceId || "";
 }
 
-async function openMic() {
+export async function openMic() {
   // Laptops already clean their microphones. A second round of noise removal cuts the ends off words.
   const audio = { echoCancellation: true, noiseSuppression: false, autoGainControl: true };
   const id = await realMic();

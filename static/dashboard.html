@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مراقبة مين معي؟</title>
+<title>لوحة المستضيف | مين معي؟</title>
 <link rel="icon" href="logo.png">
 <link rel="stylesheet" href="style.css">
 <style>
@@ -20,12 +20,36 @@ th { text-align: start; color: var(--dim); font-weight: 400; font-size: 14px; }
 th, td { padding: 9px 0; border-bottom: 1px solid var(--rule); }
 td + td, th + th { text-align: end; }
 .nothing { color: var(--dim); }
+.minutes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 44px; margin-top: 30px; }
+.minutes progress { display: block; width: 100%; height: 10px; margin-top: 8px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: var(--rule); }
+.minutes progress::-webkit-progress-bar { background: var(--rule); }
+.minutes progress::-webkit-progress-value { background: #8f6fd0; }
+.minutes progress::-moz-progress-bar { background: #8f6fd0; }
+#stories, #days { overflow-x: auto; }
+#stories th, #days th { white-space: nowrap; }
+#stories td:first-child { min-width: 150px; max-width: 480px; padding-inline-end: 18px; }
+#stories :is(td + td, th + th), #days :is(td + td, th + th) { padding-inline-start: 14px; }
+details { margin-top: 44px; }
+summary { cursor: pointer; font-size: 18px; }
+details .top { margin-top: 24px; }
 </style>
 </head>
 <body>
-<h1>المراقبة</h1>
+<h1>لوحة المستضيف</h1>
+<p class="nothing" id="closed" hidden>هذي الصفحة لصاحب السيرفر فقط.</p>
+<div id="open" hidden>
+<div class="top" id="people"></div>
+<div class="minutes" id="minutes"></div>
+<div class="columns" id="results"></div>
+<div id="stories"></div>
+<div id="days"></div>
+<p class="nothing">العدد بالمتصفحات مو بالأشخاص، ومكالماتك من هذا المتصفح ما تنحسب.</p>
+<details>
+<summary>الأرقام التقنية</summary>
 <div class="top" id="top"></div>
 <div class="columns" id="tables"></div>
+</details>
+</div>
 <script type="module">
 const AGENTS = { planner: "المخطط", caller: "المتصل", watcher: "المراقب", reviewer: "المراجع", operator: "المنفذ",
   player: "لاعب محاكى", evaluator: "المقيّم", tts: "نطق الصوت", stt: "فهم الصوت", wait: "انتظار اللاعب" };
@@ -36,7 +60,7 @@ const number = (n) => n.toLocaleString("en-US");
 function cell(tag, text) {
   return Object.assign(document.createElement(tag), { textContent: text });
 }
-function table(title, heads, rows) {
+function table(title, heads, rows, into = "tables") {
   const section = document.createElement("section");
   section.append(cell("h2", title));
   if (!rows.length) {
@@ -50,27 +74,72 @@ function table(title, heads, rows) {
     }
     section.append(body);
   }
-  $("tables").append(section);
+  $(into).append(section);
 }
 
-const response = await fetch("/api/metrics", { headers: { "x-admin-key": location.hash.slice(1) } });
-if (!response.ok) $("top").textContent = "هذي الصفحة لصاحب السيرفر فقط.";
+function numbers(into, list) {
+  for (const [value, label] of list) {
+    const box = document.createElement("div");
+    box.append(cell("b", value), cell("span", label));
+    $(into).append(box);
+  }
+}
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+const share = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : "-");
+
+function showPlayers({ total, outcomes, ratings, days, stories, live }) {
+  numbers("people", [
+    [number(total.visitors), "دخلوا الموقع"],
+    [number(total.tried), `جربوا مكالمة (${share(total.tried, total.visitors)})`],
+    [number(total.calls), "مكالمة"],
+    [number(Math.round(total.seconds / 60)), "دقيقة كلام"],
+    [total.done ? clock(total.seconds / total.done) : "-", "متوسط المكالمة"],
+  ]);
+  if (live.used || live.on) {
+    for (const [label, used, all] of [
+      [`الرصيد كله: صرفت حوالي ${live.spent} دولار على الصوت`, live.used, live.total],
+      [`اليوم: ${live.talking} يتكلمون الحين، و${live.waiting} ينتظرون`, live.usedToday, live.day]]) {
+      const box = document.createElement("div");
+      const bar = Object.assign(document.createElement("progress"), { max: all, value: used });
+      bar.setAttribute("aria-label", label);
+      box.append(cell("b", `${number(Math.round(used))} من ${number(all)} دقيقة`), cell("div", label), bar);
+      $("minutes").append(box);
+    }
+  }
+  const judged = total.right + total.wrong;
+  table("أحكامهم", ["", "مرات", "النسبة"], judged ? [
+    ["حكموا صح", total.right, share(total.right, judged)], ["حكموا غلط", total.wrong, share(total.wrong, judged)],
+    ["كشفوا النصاب", outcomes.caught, share(outcomes.caught, judged)], ["عرفوا الصادق", outcomes.trusted_right, share(outcomes.trusted_right, judged)],
+    ["انخدعوا وعطوه اللي يبي", outcomes.fooled, share(outcomes.fooled, judged)], ["حسبوا النصاب صادق وما عطوه شي", outcomes.lucky, share(outcomes.lucky, judged)],
+    ["ظلموا الصادق", outcomes.wronged, share(outcomes.wronged, judged)]] : [], "results");
+  const rated = ratings.real + ratings.almost + ratings.fake;
+  table("حسيت إنها مكالمة حقيقية؟", ["", "مرات", "النسبة"], rated ? [
+    ["إيه", ratings.real, share(ratings.real, rated)], ["شوي", ratings.almost, share(ratings.almost, rated)], ["لا", ratings.fake, share(ratings.fake, rated)],
+    ["ما جاوبوا", Math.max(0, judged - rated), ""]] : [], "results");
+  table("القصص اللي غلطوا فيها أكثر", ["القصة", "نوعه", "انلعبت", "غلطوا", "النسبة"],
+    stories.map((s) => [`${s.caller}: ${s.goal}`, s.legit ? "صادق" : "نصاب", s.played, s.wrong, share(s.wrong, s.played)]), "stories");
+  table("كل يوم", ["", "زوار جدد", "جربوا", "مكالمات", "دقايق", "صح", "غلط"],
+    [...days].reverse().map((d) => [d.day.slice(5), d.visitors, d.tried, d.calls, Math.round(d.seconds / 60), d.right, d.wrong]), "days");
+}
+
+const headers = { "x-admin-key": location.hash.slice(1) };
+const [response, players] = await Promise.all([fetch("/api/metrics", { headers }), fetch("/api/insights", { headers })]);
+if (!response.ok || !players.ok) $("closed").hidden = false;
 else {
+  $("open").hidden = false;
+  try { localStorage.setItem("host", "1"); } catch { /* private mode */ }
+  showPlayers(await players.json());
   const data = await response.json();
   const wait = data.speed.wait;
   const rated = Object.values(data.ratings).reduce((a, b) => a + b, 0);
-  for (const [value, label] of [
+  numbers("top", [
     [data.dayLimit ? `${data.today} من ${data.dayLimit}` : data.today, "مكالمات اليوم"],
     [data.voicedLimit ? `${data.voicedToday} من ${data.voicedLimit}` : data.voicedToday, "منها بالصوت السعودي"],
     [data.calls, "مكالمة مكتملة"],
     [data.scams ? `${data.fooled} من ${data.scams}` : "-", "انخدعوا بالنصاب"],
     [rated ? `${data.ratings.real || 0} من ${rated}` : "-", "حسوها حقيقية"],
     [wait ? seconds(wait.median) : "-", "انتظار الرد، الوسيط"],
-  ]) {
-    const box = document.createElement("div");
-    box.append(cell("b", value), cell("span", label));
-    $("top").append(box);
-  }
+  ]);
   table("السرعة", ["", "الوسيط", "أبطأ 5%"], Object.entries(data.speed).map(([k, v]) => [AGENTS[k] || k, seconds(v.median), seconds(v.p95)]));
   table("استهلاك التوكنز", ["", "طلبات", "داخل", "طالع"], Object.entries(data.tokens).map(([k, v]) => [AGENTS[k] || k, number(v.requests), number(v.input), number(v.output)]));
   table("النماذج", ["", "ردود"], data.models);

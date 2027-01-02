@@ -42,7 +42,7 @@ def _slots(name: str) -> list[dict]:
     return slots
 
 
-def _candidates(preferred: str | None, background: bool) -> list[dict]:
+def _candidates(preferred: str | None, background: bool, reserve: int = CALLER_RESERVE) -> list[dict]:
     """Order models for this request, skipping paused or nearly exhausted ones."""
     chain = list(config.LLM_CHAIN)
     if preferred in chain:
@@ -51,7 +51,7 @@ def _candidates(preferred: str | None, background: bool) -> list[dict]:
     if background:
         # Keep part of the per-minute quota free for the caller's own voice.
         chain = [n for n in chain if not config.PROVIDERS[n].get("rpm")
-                 or _used_last_minute(n) < config.PROVIDERS[n]["rpm"] - CALLER_RESERVE]
+                 or _used_last_minute(n) < config.PROVIDERS[n]["rpm"] - reserve]
     now = time.monotonic()
     # Every provider's main model comes first, because a slow provider is often slow on all its models.
     slots = sorted((slot for name in chain for slot in _slots(name)), key=lambda s: s["slot"].endswith("/backup"))
@@ -144,7 +144,7 @@ def _payload(provider: dict, messages: list[dict], max_tokens: int, temperature:
         "model": provider["model"],
         "messages": messages,
         # Some models spend hidden reasoning tokens from the same budget.
-        "max_tokens": max_tokens + provider.get("token_headroom", 0),
+        provider.get("tokens_field", "max_tokens"): max_tokens + provider.get("token_headroom", 0),
         **provider.get("extra", {}),
     }
     if tools:
@@ -218,7 +218,8 @@ async def _race(state: dict, agent: str, messages: list[dict], max_tokens: int,
                 temperature: float | None, background: bool, tools: list[dict] | None = None) -> str | dict:
     """Ask models in order. A slow caller reply races the next model; other work waits its turn."""
     temperature = config.TEMPERATURE if temperature is None else temperature
-    queue = _candidates(state.get("provider"), background)
+    # In a live call the caller does not use these models, so nothing is kept for him.
+    queue = _candidates(state.get("provider"), background, 0 if state.get("live") else CALLER_RESERVE)
     if not queue:
         raise LLMError("quota reserved for caller")
     if len(queue) == 1:

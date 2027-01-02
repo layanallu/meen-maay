@@ -536,9 +536,9 @@ async def collect_watch(state: dict, patience: float = 0.15) -> dict:
 
 async def watch(state: dict) -> dict:
     """Read the player's reaction and leave a note for the caller."""
-    player_text = state["turns"][-1]["text"]
+    player_text = state.get("unread") or state["turns"][-1]["text"]
     card = state["card"]
-    mood, hint, gave_in = "unsure", "", False
+    mood, hint, gave_in, meaning = "unsure", "", False, None
     status, off_topic, remember, guessed = "open", False, [], False
 
     def by_rules() -> tuple[str, bool]:
@@ -561,6 +561,11 @@ async def watch(state: dict) -> dict:
             'رد بـ JSON فقط: {"mood":"trusting|unsure|suspicious","gave_in":false,"quote":"",'
             '"status":"open|refused|finished","off_topic":false,"remember":[],'
             '"hint":"أقل من 10 كلمات: وش شعوره ووش السؤال اللي ما تجاوب. وصف فقط، بدون نصايح"}')
+        if state.get("live"):
+            # A live caller writes no tags, so the watcher also names what the reply meant
+            prompt += (f"\n\nرده الأخير: {player_text}\n"
+                       "زد خانة \"meaning\" فيها معنى رده الأخير، وحدة من هذي بالضبط. احكم من سياق المكالمة، مو من كلمة لحالها:\n"
+                       + "\n".join(f"- {name}: {what}" for name, what in replies.MEANINGS.items()))
         try:
             data = parse_json(await chat(state, "watcher", [{"role": "user", "content": prompt}],
                                          230, 0.1, background=True, limit=config.WATCH_LIMIT))
@@ -568,6 +573,7 @@ async def watch(state: dict) -> dict:
             mood = mood if mood in MOODS else "unsure"
             hint = str(data.get("hint") or "")[:120]
             status = str(data.get("status"))
+            meaning = data.get("meaning") if data.get("meaning") in replies.MEANINGS else None
             off_topic = data.get("off_topic") is True
             if isinstance(data.get("remember"), list):
                 remember = [guards.mask_pii(str(fact))[0][:80] for fact in data["remember"][:3] if fact]
@@ -585,8 +591,8 @@ async def watch(state: dict) -> dict:
                 "suspicious": "غيّر الأسلوب ولا تكرر الطلب بنفس الكلام."}[mood]
     store.log(state["id"], "watcher", "decision", 0,
               {"mood": MOODS[mood], "gave_in": gave_in, "hint": hint, "status": status, "off_topic": off_topic, "remember": remember,
-               "turn": len(state["turns"]) - 1})
-    return {"guessed": guessed, "mood": mood, "hint": hint, "gave_in": gave_in, "at": state["turns"][-1]["at"], "status": status,
+               "turn": len(state["turns"]) - 1} | ({"meaning": meaning} if meaning else {}))
+    return {"guessed": guessed, "meaning": meaning, "mood": mood, "hint": hint, "gave_in": gave_in, "at": state["turns"][-1]["at"], "status": status,
             "off_topic": off_topic, "remember": remember, "turn": len(state["turns"]) - 1}
 
 

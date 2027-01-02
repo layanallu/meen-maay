@@ -249,3 +249,15 @@ def check_caller_line(text: str, legit: bool, said: list[str] | None = None) -> 
     if legit and asks_for_secret(line):
         return "honest_asked_for_secret"
     return None
+
+
+def check_live_speech(text: str, legit: bool) -> str | None:
+    """The same safety rules for words that are already being spoken, possibly in the middle of a sentence."""
+    line = normalize(text)
+    if LINK_RE.search(line):
+        return "link"
+    if REAL_NAMES_RE.search(line):
+        return "real_institution"
+    if ROLE_BREAK_RE.search(line):
+        return "role_break"
+    return "honest_asked_for_secret" if legit and asks_for_secret(line) else None

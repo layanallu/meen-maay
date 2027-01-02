@@ -30,7 +30,7 @@ def is_owner(request: Request) -> bool:
     return is_local(request) or bool(config.ADMIN_KEY) and hmac.compare_digest(given.encode(), config.ADMIN_KEY.encode())
 
 
-def _visitor(request: Request) -> str:
+def visitor(request: Request) -> str:
     # Only the configured header counts, since a visitor can send any other. In a list, the last address is the one
     # the nearest proxy saw, and earlier ones are whatever the visitor claimed.
     proxied = request.headers.get(config.CLIENT_IP_HEADER, "").split(",")[-1].strip()
@@ -57,10 +57,10 @@ async def protect(request: Request, call_next) -> Response:
     if path.startswith(("/docs", "/redoc", "/openapi.json")) and not is_local(request):
         return JSONResponse({"detail": "Not Found"}, 404)
     if path.startswith("/api/") and not is_local(request):
-        visitor = _visitor(request)
-        after = over(f"all:{visitor}", config.REQUESTS_PER_MINUTE, 60)
+        who = visitor(request)
+        after = over(f"all:{who}", config.REQUESTS_PER_MINUTE, 60)
         if not after and request.method == "POST" and path == "/api/calls":
-            after = over(f"calls:{visitor}", config.CALLS_PER_HOUR, 3600)
+            after = over(f"calls:{who}", config.CALLS_PER_HOUR, 3600)
         if after:
             return JSONResponse({"detail": "brain:limit"}, 429, {"Retry-After": str(after)})
     response = await call_next(request)

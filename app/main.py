@@ -9,13 +9,14 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from . import agents, config, faults, graph, guards, limits, live, llm, logs, metrics, phone, store, voice
+from . import (agents, config, faults, graph, guards, insights, limits, live, live_call, llm, logs, metrics, minutes, phone,
+               store, voice)
 
 
 
@@ -64,6 +65,8 @@ class StartRequest(BaseModel):
     provider: str | None = Field(default=None, max_length=20)
     device: Device = Device()
     voiced: bool = False  # The interface counts on the cloud voice
+    live: bool = False  # The caller hears and talks at the same time
+    host: bool = False  # The host's own browser, left out of the numbers
 
 
 class TurnRequest(BaseModel):
@@ -98,6 +101,11 @@ class FaultRequest(BaseModel):
     reason: str = Field(pattern=r"^[a-z]{2,12}:[a-z]{2,12}$")
 
 
+class VisitRequest(BaseModel):
+    player: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
+    host: bool = False
+
+
 class RatingRequest(BaseModel):
     value: Literal["real", "almost", "fake"]
 
@@ -113,6 +121,7 @@ def _load(call_id: str) -> dict:
 def health(request: Request) -> dict:
     names = [] if config.DEMO_MODE else config.LLM_CHAIN
     return {"ok": True, "demo": config.DEMO_MODE, "tts": voice.ready("tts"), "stt": voice.ready("stt"),
+            "live": config.LIVE_CALLS and bool(config.OPENAI_API_KEY),
             "browserVoice": limits.is_local(request),  # For testing only. Players hear the real voice or read
             "keepDays": config.KEEP_DAYS, "contact": config.CONTACT_EMAIL,
             "providers": [
@@ -139,8 +148,21 @@ def _check_day(voiced: bool) -> None:
         raise HTTPException(503, "voice:limit", left)
 
 
+def _full(exc: minutes.Full) -> HTTPException:
+    """No live minutes left. All but the prepaid total come back at midnight."""
+    wait = {} if str(exc) == "total" else {"Retry-After": str(int(_midnight() + 86400 - time.time()) + 1)}
+    return HTTPException(503, f"live:{exc}", wait)
+
+
+@app.post("/api/visit")
+def visit(body: VisitRequest) -> dict:
+    if not body.host:
+        insights.visit(body.player)
+    return {"ok": True}
+
+
 @app.post("/api/calls")
-async def start_call(body: StartRequest) -> dict:
+async def start_call(body: StartRequest, request: Request) -> dict:
     name = guards.mask_pii(body.name)[0]
     if guards.is_injection(name) or not name.replace(" ", "").isalpha():
         raise HTTPException(422, "اكتب اسم بحروف فقط")
@@ -152,12 +174,18 @@ async def start_call(body: StartRequest) -> dict:
     out = voice.blocked() if body.voiced else None
     if out:
         raise HTTPException(503, f"voice:{faults.code(out['error'])}", {"Retry-After": str(out["seconds"])})
+    is_live = body.live and config.LIVE_CALLS
+    if is_live:
+        try:
+            minutes.allowance(body.player, minutes.network(limits.visitor(request)))
+        except minutes.Full as exc:
+            raise _full(exc) from exc
     _check_day(body.voiced)
     _opening["calls"] += 1
     _opening["voiced"] += body.voiced
     try:
         state = await graph.start_graph.ainvoke({
-            "id": uuid.uuid4().hex, "player": body.player, "name": name, "voiced": body.voiced,
+            "id": uuid.uuid4().hex, "player": body.player, "name": name, "voiced": body.voiced, "live": is_live, "host": body.host,
             "provider": body.provider if body.provider in config.LLM_CHAIN else None,
             "created": time.time(), "answered": None, "turns": [], "fooled": False, "fooled_at": None,
         })
@@ -179,7 +207,40 @@ async def answer(call_id: str) -> dict:
         if state["status"] == "ringing":
             state |= {"status": "active", "answered": time.time()}
             store.save_call(state)
+            insights.answered(state)
     return {"ok": True}
+
+
+@app.post("/api/calls/{call_id}/line")
+def ask_for_line(call_id: str, request: Request) -> dict:
+    """Before the phone rings, a live call needs a free line. 0 means it is held, anything else is the place in the queue."""
+    state = _load(call_id)
+    if not state.get("live") or state["status"] != "ringing":
+        raise HTTPException(409, "المكالمة منتهية")
+    try:
+        return {"place": minutes.ask(call_id, state["player"], minutes.network(limits.visitor(request)))}
+    except minutes.Full as exc:
+        raise _full(exc) from exc
+
+
+@app.post("/api/calls/{call_id}/missed")
+def missed(call_id: str) -> dict:
+    """Nobody answered. The line goes to the next one, and the same call can still be taken later."""
+    if _load(call_id)["status"] == "ringing":
+        minutes.release(call_id)
+        store.log(call_id, "client", "missed", 0, {})
+    return {"ok": True}
+
+
+def _drop(state: dict, reason: str) -> None:
+    state |= {"status": "dropped", "fault": reason}
+    store.save_call(state)
+    logs.save(state)
+
+
+@app.websocket("/api/calls/{call_id}/live")
+async def live_line(socket: WebSocket, call_id: str) -> None:
+    await live_call.serve(socket, call_id, _locks[call_id], _begin_close, _drop)
 
 
 async def _pulse() -> float:
@@ -202,6 +263,8 @@ async def turn(call_id: str, body: TurnRequest) -> dict:
             raise HTTPException(409, "المكالمة منتهية")
         if state.get("caller_ended"):
             raise HTTPException(409, "المتصل قفل")
+        if live_call.running(call_id):
+            raise HTTPException(409, "المكالمة حية")
         if body.waited is not None:
             store.log(call_id, "client", "wait", body.waited, {})
         store.log(call_id, "client", "heard", 0, {"via": body.via, "engine": body.engine, "confidence": body.confidence})
@@ -287,12 +350,11 @@ async def low_power(call_id: str, body: PowerRequest) -> dict:
 @app.post("/api/calls/{call_id}/fault")
 async def fault(call_id: str, body: FaultRequest) -> dict:
     """The interface could not go on, for example without a voice. The call is dropped and does not count."""
+    await live_call.finish(call_id)
     async with _locks[call_id]:
         state = _load(call_id)
         if state["status"] in {"ringing", "active"}:
-            state |= {"status": "dropped", "fault": body.reason}
-            store.save_call(state)
-            logs.save(state)
+            _drop(state, body.reason)
     return {"ok": True}
 
 
@@ -334,6 +396,7 @@ def _begin_close(state: dict) -> asyncio.Task:
 
 @app.post("/api/calls/{call_id}/hangup")
 async def hang_up(call_id: str) -> dict:
+    await live_call.finish(call_id)
     async with _locks[call_id]:
         state = _load(call_id)
         if state["status"] == "active":
@@ -352,6 +415,7 @@ def inbox(call_id: str) -> dict:
 
 @app.post("/api/calls/{call_id}/end")
 async def end_call(call_id: str, body: EndRequest) -> dict:
+    await live_call.finish(call_id)
     async with _locks[call_id]:
         state = _load(call_id)
         if state["status"] == "ringing":
@@ -365,6 +429,7 @@ async def end_call(call_id: str, body: EndRequest) -> dict:
             _closing.pop(call_id, None)
             state["status"] = "done"
             store.save_call(state)
+            insights.judged(state)
             logs.save(state)
     _locks.pop(call_id, None)
     card = state["card"]
@@ -419,6 +484,9 @@ def trace(call_id: str, request: Request, after: int = 0, full: bool = False) ->
 @app.post("/api/calls/{call_id}/rating")
 def rate(call_id: str, body: RatingRequest) -> dict:
     state = _load(call_id)
+    before = [e["detail"]["value"] for e in store.events(call_id) if e["kind"] == "rating"]
+    if state["status"] == "done":
+        insights.rated(state, body.value, before[-1] if before else None)
     store.log(call_id, "client", "rating", 0, {"value": body.value})
     if state["status"] in {"done", "dropped"}:
         logs.save(state)
@@ -440,6 +508,14 @@ def monitoring(request: Request) -> dict:
         raise HTTPException(403, "local only")
     return metrics.summary() | {"today": store.count_since(_midnight()), "dayLimit": config.CALLS_PER_DAY,
                                 "voicedToday": store.count_since(_midnight(), voiced=True), "voicedLimit": config.VOICED_CALLS_PER_DAY}
+
+
+@app.get("/api/insights")
+def host_numbers(request: Request) -> dict:
+    """The host's own page, behind the same key as the technical numbers."""
+    if not limits.is_owner(request):
+        raise HTTPException(403, "local only")
+    return insights.summary()
 
 
 @app.get("/api/usage")
