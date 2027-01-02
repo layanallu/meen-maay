@@ -38,7 +38,7 @@ Keep one replica. The queue and the visitor limits live in the server's memory, 
 
 ### The bill at OpenAI
 
-The voice costs $0.05 a minute, so the default total of 400 minutes is $20. The other agents use GPT-6 Luna on the same key for well under a cent a call. Turn **Auto recharge off** in the [billing page](https://platform.openai.com/settings/organization/billing): then the prepaid amount is the most you can ever pay, whatever the app does. The app also stops by itself at `BUDGET_USD`, 22 by default, counting the voice and the text models together. In OpenAI, set a **hard** [spend limit](https://developers.openai.com/api/docs/guides/spend-limits) on the project as well. A spend alert only sends a message and stops nothing.
+The voice costs $0.05 a minute, so the default total of 400 minutes is $20. The other agents use GPT-6 Luna on the same key for well under a cent a call. Turn **Auto recharge off** in the [billing page](https://platform.openai.com/settings/organization/billing): then the prepaid amount is the most you can ever pay, whatever the app does. The app also stops by itself at `BUDGET_USD`, 22 by default, counting the voice and the text models together. In OpenAI, set a **hard** [spend limit](https://developers.openai.com/api/docs/guides/spend-limits) on the project as well. A spend alert only sends a message and stops nothing. You can change the budget and the daily minutes later on the host page, without a restart. What you save there wins over these variables.
 
 Before a busy day, set `LIVE_BIG_DAY` to its date, such as `2027-01-20`. When the minutes run out, players are offered to read and write with the caller instead.
 

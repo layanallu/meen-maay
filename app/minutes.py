@@ -49,6 +49,25 @@ _queue: dict[str, float] = {}  # call: when it last asked. The order of arrival 
 _salt = {"day": "", "value": ""}
 
 
+# What the host can change while the server runs. A saved value wins over the environment
+CHANGEABLE = {"BUDGET_USD": float, "LIVE_MINUTES_TOTAL": float, "LIVE_MINUTES_DAY": float, "LIVE_MINUTES_PLAYER": float,
+              "LIVE_BIG_DAY": str, "LIVE_MINUTES_BIG_DAY": float}
+
+
+def load_limits() -> None:
+    for name, value in store.settings().items():
+        if name in CHANGEABLE:
+            setattr(config, name, CHANGEABLE[name](value))
+
+
+def change_limits(budget: float, day: float, player: float, big_day: str, big_minutes: float) -> None:
+    """The total follows the budget, with a tenth and at most $2 kept for the text models and tests."""
+    values = {"BUDGET_USD": budget, "LIVE_MINUTES_TOTAL": round((budget - min(2, budget / 10)) / PER_MINUTE), "LIVE_MINUTES_DAY": day,
+              "LIVE_MINUTES_PLAYER": player, "LIVE_BIG_DAY": big_day, "LIVE_MINUTES_BIG_DAY": big_minutes}
+    store.save_settings(values)
+    load_limits()
+
+
 def today() -> str:
     return time.strftime("%Y-%m-%d")
 

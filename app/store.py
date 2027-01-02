@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS tally (
     count REAL NOT NULL,
     PRIMARY KEY (day, name)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_calls_player ON calls(player, created);
 CREATE INDEX IF NOT EXISTS idx_events_call ON events(call_id, id);
 """
@@ -82,6 +86,17 @@ def log(call_id: str, agent: str, kind: str, ms: int, detail: dict) -> None:
             "INSERT INTO events(call_id, agent, kind, ms, detail, created) VALUES (?,?,?,?,?,?)",
             (call_id, agent, kind, ms, json.dumps(detail, ensure_ascii=False), time.time()),
         )
+
+
+def settings() -> dict[str, str]:
+    with _db() as db:
+        return {row["name"]: row["value"] for row in db.execute("SELECT name, value FROM settings")}
+
+
+def save_settings(values: dict) -> None:
+    with _db() as db:
+        db.executemany("INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                       [(name, str(value)) for name, value in values.items()])
 
 
 def tally(counts: dict[str, float]) -> None:

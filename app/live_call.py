@@ -25,6 +25,7 @@ LINE_OVER = 1.2
 PAUSE = 0.35  # When the other side spoke in a pause this long, what comes after it is a new turn
 BYE = 2.5  # After his goodbye the caller waits this long, in case the player goes on
 STUCK = 15  # An ending that was decided but never spoken
+PATIENT = 30  # The same, for a player who writes with the microphone off
 SILENT = 15  # Then he asks "hello?", and hangs up after the same time again
 GONE = 10  # No sound at all from the page: it was closed, or the phone put it to sleep
 SHOWN = 6  # The page normally says when a message shows up. Without that, he is told to ask
@@ -79,7 +80,7 @@ class Call:
         self.known: set[str] = set()  # Every request ever made, since a repeated event must not repeat the work
         self.awaited: list[tuple[str | None, float]] = []  # Messages sent but not seen on the phone yet
         self.shown_after = 0  # The player's replies when the last message showed up
-        self.opened = False
+        self.opened = self.writes = False
         self.billed = 0.0  # Seconds, by OpenAI's count
         self.over = asyncio.Event()
         self.saved = asyncio.Event()
@@ -105,6 +106,11 @@ class Call:
                 await self.line.send(json.dumps({"type": "session.input_audio.append", "audio": base64.b64encode(audio).decode()}))
             elif text == "hangup":
                 return "hangup"
+            elif text == "typing":
+                self.player_at, self.nudged, self.bye = time.monotonic(), None, None
+            elif text in {"mic:off", "mic:on"}:
+                self.writes = text == "mic:off"
+                await self.tell_caller("thinking", "المايك عنده مقفل الحين، وبيرد عليك كتابة، فانتظره يكتب." if self.writes else "المايك عنده اشتغل، وصار يسمعك ويكلمك.")
             elif text == "shown":
                 await self.message_shown()
             elif text and text.startswith("say:") and (words := text[4:][:config.MAX_TEXT].strip()):
@@ -394,11 +400,12 @@ class Call:
                 return "gone"
             if self.bye and now - max(self.bye, last) > BYE or self.stuck and now - max(self.stuck, self.player_at) > STUCK:
                 return "caller"
-            if self.nudged and now - self.nudged > SILENT:
+            quiet = PATIENT if self.writes else SILENT
+            if self.nudged and now - self.nudged > quiet:
                 return "silent"
-            if not self.nudged and now - last > SILENT:
+            if not self.nudged and now - last > quiet:
                 self.nudged = now
-                await self.tell_caller("instructions", "الشخص ساكت من فترة. قل «ألو؟ تسمعني؟» بس، وانتظره.")
+                await self.tell_caller("instructions", "الشخص ساكت من فترة. قل «ألو؟ معي؟» بس، وانتظره.")
             if self.awaited and now - self.awaited[0][1] > SHOWN:
                 await self.message_shown(seen=False)
             if not self.wrapped and now - self.began > self.seconds - min(60, self.seconds / 4):

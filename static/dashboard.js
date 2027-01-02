@@ -125,7 +125,9 @@ function change(now, then, length) {
   return percent ? `${percent > 0 ? "▲" : "▼"} ${Math.abs(percent)}% عن ${when}` : `مثل ${when}`;
 }
 
+let chosenDays = 30;
 function draw(data, length) {
+  chosenDays = length;
   for (const button of $("ranges").children) button.setAttribute("aria-pressed", String(Number(button.dataset.days) === length));
   const first = length ? before(data.today, length - 1) : "";
   const chosen = data.days.filter(({ day }) => day >= first);
@@ -140,6 +142,7 @@ function draw(data, length) {
     [number(sum("tried")), "جربوا مكالمة", sum("visitors") ? `${share(sum("tried"), sum("visitors"))} من الزوار` : ""],
     [number(sum("calls")), "مكالمة", change(sum("calls"), last("calls"), length)],
     [number(sum("seconds") / 60), "دقيقة كلام", sum("done") ? `المتوسط ${clock(sum("seconds") / sum("done"))}` : ""],
+    [number(sum("turned")), "بغوا مكالمة وخلصت الدقايق", sum("turned:player") ? `${number(sum("turned:player"))} خلصوا دقايقهم هم` : ""],
     [share(sum("right"), judged), "حكموا صح", judged ? `${number(sum("right"))} من ${number(judged)}` : ""],
   ]);
 
@@ -309,6 +312,35 @@ function drawTechnical(data) {
   list("الأخطاء", counts(data.errors));
 }
 
+// --- Limits ------------------------------------------------------------------
+
+function about(live) {
+  const left = Math.max(0, live.total - live.used);
+  return `باقي ${number(left)} دقيقة، يعني حوالي ${number(left / 3)} مكالمة من 3 دقايق. ودقايق اليوم تكفي حوالي ${number(live.day / 3)}.`;
+}
+
+function limitsForm(data) {
+  const form = $("limits");
+  const fill = ({ budget, normalDay, player, bigDay, bigMinutes }) => {
+    Object.entries({ budget, day: normalDay, player, bigDay, bigMinutes }).forEach(([name, value]) => { form.elements[name].value = value; });
+  };
+  fill(data.live);
+  $("limits-said").textContent = about(data.live);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const { bigDay, ...numbers } = Object.fromEntries(new FormData(form));
+    const body = JSON.stringify({ bigDay, ...Object.fromEntries(Object.entries(numbers).map(([name, value]) => [name, Number(value)])) });
+    const response = await fetch("/api/limits", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body }).catch(() => null);
+    if (!response?.ok) {
+      $("limits-said").textContent = "ما انحفظت. تأكد من الأرقام والنت، وجرب مرة ثانية.";
+      return;
+    }
+    data.live = await response.json();
+    draw(data, chosenDays);
+    $("limits-said").textContent = `انحفظت. ${about(data.live)}`;
+  });
+}
+
 const headers = { "x-admin-key": location.hash.slice(1) };
 const [technical, players] = await Promise.all(["/api/metrics", "/api/insights"].map((path) => fetch(path, { headers })));
 if (!technical.ok || !players.ok) $("closed").hidden = false;
@@ -318,5 +350,6 @@ else {
   const data = await players.json();
   for (const button of $("ranges").children) button.addEventListener("click", () => draw(data, Number(button.dataset.days)));
   draw(data, 30);
+  limitsForm(data);
   drawTechnical(await technical.json());
 }

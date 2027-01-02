@@ -83,6 +83,7 @@ def gpt(monkeypatch):
     minutes._seats.clear()
     minutes._queue.clear()
     live_call._refused["until"] = 0
+    insights._turned.clear()
     yield stand_in
     stand_in.server.shutdown()
 
@@ -885,3 +886,43 @@ def test_a_spend_limit_is_not_read_as_a_crowd(code):
     assert live.refusal(InvalidStatus(Response(429, "", Headers(), body.encode()))) == "credit"
     assert live.refusal(InvalidStatus(Response(429, "", Headers(), b"{}"))) == "limit"
     assert llm._pause(httpx.Response(429, text=body)) == (300, "http 402")
+
+
+# --- Changes while it runs ---
+
+def test_the_host_raises_the_limits_without_a_restart(client, gpt, monkeypatch):
+    for name in minutes.CHANGEABLE:
+        monkeypatch.setattr(config, name, getattr(config, name))  # Put back after the test
+    monkeypatch.setattr(config, "LIVE_MINUTES_DAY", 0)
+    body = {"player": PLAYER, "name": "سارة", "live": True}
+    assert client.post("/api/calls", json=body).json()["detail"] == "live:day"
+    assert client.get("/api/open", params={"player": PLAYER}).json() == {"open": False}
+    wanted = {"budget": 30, "day": 200, "player": 15, "bigDay": "", "bigMinutes": 300}
+    assert client.post("/api/limits", json=wanted, headers={"x-forwarded-for": "1.2.3.4"}).status_code == 403
+    assert client.post("/api/limits", json={**wanted, "budget": 0}).status_code == 422
+    live_now = client.post("/api/limits", json=wanted).json()
+    assert live_now["total"] == 560 and live_now["day"] == 200 and live_now["budget"] == 30
+    assert client.get("/api/open", params={"player": PLAYER}).json() == {"open": True}
+    assert client.post("/api/calls", json=body).status_code == 200
+    config.LIVE_MINUTES_DAY = 50  # The server starts again with its environment
+    minutes.load_limits()
+    assert config.LIVE_MINUTES_DAY == 200
+    assert client.get("/api/insights").json()["days"][-1]["counts"]["turned:day"] == 1
+
+
+def test_slow_writing_is_not_silence(client, gpt, monkeypatch):
+    monkeypatch.setattr(live_call, "SILENT", 0.3)
+    monkeypatch.setattr(live_call, "PATIENT", 0.9)
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        socket.send_text("mic:off")
+        gpt.told("المايك عنده مقفل")
+        for _ in range(6):
+            time.sleep(0.25)
+            socket.send_text("typing")
+        assert not any("ساكت" in e.get("content", "") for e in gpt.seen)
+        socket.send_text("mic:on")
+        gpt.told("ساكت")
+        socket.send_text("hangup")
+        until(socket, "end")

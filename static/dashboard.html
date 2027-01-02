@@ -59,6 +59,20 @@
   </section>
 
   <section class="full">
+    <h2>غيّر الحدود</h2>
+    <p class="about">تشتغل من المكالمة الجاية، بدون ما توقف الموقع. اشحن رصيد OpenAI قبل ما ترفع الميزانية.</p>
+    <form class="limits" id="limits">
+      <label>الميزانية كلها، بالدولار<input name="budget" type="number" inputmode="decimal" min="1" max="1000" step="0.5" required></label>
+      <label>دقايق اليوم العادي، للكل<input name="day" type="number" inputmode="numeric" min="0" max="5000" required></label>
+      <label>دقايق كل لاعب في اليوم<input name="player" type="number" inputmode="numeric" min="1" max="120" required></label>
+      <label>يوم النشر<input name="bigDay" type="date"></label>
+      <label>دقايق يوم النشر<input name="bigMinutes" type="number" inputmode="numeric" min="0" max="5000" required></label>
+      <button>احفظ</button>
+    </form>
+    <p class="about" id="limits-said" role="status"></p>
+  </section>
+
+  <section class="full">
     <h2>القصص اللي غلطوا فيها أكثر</h2>
     <p class="about">النسبة من اللي لعبوا القصة وحكموا</p>
     <div class="bars stories" id="stories"></div>

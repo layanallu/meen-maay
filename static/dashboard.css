@@ -50,6 +50,11 @@ h3 { font-size: 16px; margin-bottom: 14px; }
 .track i.wrong { background: var(--wrong); }
 .stories { grid-template-columns: 1fr 1fr; gap: 20px 40px; }
 
+.limits { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 20px; align-items: end; margin-bottom: 14px; }
+.limits label { display: grid; gap: 6px; font-size: 15px; }
+.limits input { width: 100%; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid #474057; border-radius: 12px; background: var(--track); font-size: 17px; color-scheme: dark; }
+.limits button { height: 46px; border-radius: 12px; background: var(--count); color: #14111c; font-weight: 700; }
+
 .split { display: flex; gap: 2px; height: 28px; margin-bottom: 18px; }
 .split i { min-width: 3px; border-radius: 4px; background: var(--count); font-style: normal; font-weight: 700; font-size: 15px; line-height: 28px; padding-inline-start: 9px; white-space: nowrap; }
 .split i.wrong, .split i.fake { background: var(--wrong); }
@@ -71,6 +76,7 @@ summary { cursor: pointer; font-size: 18px; min-height: 44px; }
 @media (max-width: 720px) {
   body { padding: 20px 12px 50px; }
   main, .grid, .stories, .pair { grid-template-columns: minmax(0, 1fr); }
+  .limits { grid-template-columns: 1fr 1fr; }
   .people { gap: 16px 30px; }
   .people b { font-size: 32px; }
   section { padding: 18px 16px; }

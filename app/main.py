@@ -37,6 +37,7 @@ async def _clean_up() -> None:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    minutes.load_limits()
     cleaner = asyncio.create_task(_clean_up()) if config.KEEP_DAYS > 0 else None
     yield
     if cleaner:
@@ -103,6 +104,14 @@ class PowerRequest(BaseModel):
 
 class FaultRequest(BaseModel):
     reason: str = Field(pattern=r"^[a-z]{2,12}:[a-z]{2,12}$")
+
+
+class LimitsRequest(BaseModel):
+    budget: float = Field(ge=1, le=1000)
+    day: float = Field(ge=0, le=5000)
+    player: float = Field(ge=1, le=120)
+    bigDay: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    bigMinutes: float = Field(default=0, ge=0, le=5000)
 
 
 class VisitRequest(BaseModel):
@@ -187,6 +196,7 @@ async def start_call(body: StartRequest, request: Request) -> dict:
         except minutes.Busy:
             pass  # His phone stays quiet until a call in progress gives its minutes back
         except minutes.Full as exc:
+            insights.turned_away(body.player, str(exc), body.host)
             raise _full(exc) from exc
     _check_day(body.voiced)
     _opening["calls"] += 1
@@ -528,6 +538,30 @@ def host_numbers(request: Request) -> dict:
     if not limits.is_owner(request):
         raise HTTPException(403, "local only")
     return insights.summary()
+
+
+@app.post("/api/limits")
+def change_limits(body: LimitsRequest, request: Request) -> dict:
+    """The host raises or lowers the limits. It counts from the next call, without a restart."""
+    if not limits.is_owner(request):
+        raise HTTPException(403, "local only")
+    minutes.change_limits(body.budget, body.day, body.player, body.bigDay, body.bigMinutes)
+    return insights.summary()["live"]
+
+
+@app.get("/api/open")
+def is_open(request: Request, player: str = Query(pattern=r"^[A-Za-z0-9-]{8,64}$")) -> dict:
+    """Whether calls are coming again, for a page that was told they stopped."""
+    if live_call.refused() or not config.DEMO_MODE and not llm.available():
+        return {"open": False}
+    if config.LIVE_CALLS:
+        try:
+            minutes.allowance(player, minutes.network(limits.visitor(request)))
+        except minutes.Busy:
+            pass
+        except minutes.Full:
+            return {"open": False}
+    return {"open": not (config.CALLS_PER_DAY and store.count_since(_midnight()) >= config.CALLS_PER_DAY)}
 
 
 @app.get("/api/usage")

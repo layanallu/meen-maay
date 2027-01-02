@@ -40,6 +40,21 @@ def visit(player: str) -> None:
         add("visitors")
 
 
+_turned: dict[str, set] = {}
+
+
+def turned_away(player: str, whose: str, host: bool) -> None:
+    """Someone wanted another call and there were no minutes. Once a day each, so the host sees how much more is wanted."""
+    day = minutes.today()
+    if host or player in _turned.setdefault(day, set()):
+        return
+    for old in [d for d in _turned if d != day]:
+        del _turned[old]
+    _turned[day].add(player)
+    add("turned")
+    add(f"turned:{whose}")
+
+
 def answered(state: dict) -> None:
     if state.get("host"):
         return
@@ -89,4 +104,5 @@ def summary() -> dict:
             "stories": {card["id"]: {"org": card["org"], "goal": _SLOT_RE.sub(lambda m: SLOTS.get(m[1], "…"), card["goal"]), "legit": card["legit"], "topic": topics[card["topic"]]["label"]}
                         for card in cards.values()},
             "live": use | {"on": config.LIVE_CALLS, "price": live.PER_MINUTE, "spent": round(use["used"] * live.PER_MINUTE, 2),
-                            "budget": config.BUDGET_USD, "allSpent": round(minutes.spent(), 4)}}
+                            "budget": config.BUDGET_USD, "allSpent": round(minutes.spent(), 4), "player": config.LIVE_MINUTES_PLAYER,
+                            "normalDay": config.LIVE_MINUTES_DAY, "bigDay": config.LIVE_BIG_DAY, "bigMinutes": config.LIVE_MINUTES_BIG_DAY}}

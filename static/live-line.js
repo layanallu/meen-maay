@@ -117,6 +117,17 @@ export class LiveLine {
     this.tell(`say:${text}`);
   }
 
+  // The player may change their mind about the microphone in the middle of the call. Throws when the browser refuses.
+  async useMic(microphone) {
+    if (!this.stream) {
+      const stream = await microphone();
+      if (this.closed) return stream.getTracks().forEach((track) => track.stop());
+      this.stream = stream;
+      this.audio.createMediaStreamSource(stream).connect(this.mic);
+    }
+    this.mute(false);
+  }
+
   // Silence is sent while muted, as on a real phone.
   mute(on) {
     this.muted = on;
