@@ -42,7 +42,8 @@ SCAM_SHARE = float(os.getenv("SCAM_SHARE", "0.65"))  # How often the caller is a
 HEDGE_AFTER = float(os.getenv("HEDGE_AFTER", "1.8"))
 
 # Demo mode runs scripted lines so the UI works without a key or cost.
-DEMO_MODE = os.getenv("DEMO_MODE", "").lower() in {"1", "true", "yes"} or not LLM_CHAIN
+DEMO_ASKED = os.getenv("DEMO_MODE", "").lower() in {"1", "true", "yes"}
+DEMO_MODE = DEMO_ASKED or not LLM_CHAIN  # The trial page needs no text model, so an OpenAI key alone ends up here
 
 DB_PATH = Path(os.getenv("DB_PATH", ROOT / "data" / "calls.db"))
 LOGS_DIR = Path(os.getenv("LOGS_DIR", ROOT / "logs"))

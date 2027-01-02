@@ -51,12 +51,13 @@ def main() -> None:
 
     from app import config  # Read only now, after the keys are in place
 
+    spoken = config.OPENAI_API_KEY and ("--live" in options or config.LIVE_CALLS)
     models = ", ".join(config.PROVIDERS[name]["label"] for name in config.LLM_CHAIN)
     port = free_port()
     address = f"http://localhost:{port}" + ("/live.html" if "--live" in options else "")
     print("\nMeen Maay")
-    print(f"  Callers  {'written lines, demo mode' if config.DEMO_MODE else models}")
-    print(f"  Voice    {'GPT-Live' if config.LIVE_CALLS and config.OPENAI_API_KEY else 'Groq, Saudi Arabic' if config.PROVIDERS['groq']['key'] and not config.DEMO_MODE else 'the browser. Edge has an Arabic voice'}")
+    print(f"  Callers  {'GPT-Live alone, the other agents are off' if '--live' in options else 'written lines, demo mode' if config.DEMO_MODE else models}")
+    print(f"  Voice    {'GPT-Live' if spoken else 'Groq, Saudi Arabic' if config.PROVIDERS['groq']['key'] and not config.DEMO_MODE else 'the browser. Edge has an Arabic voice'}")
     print(f"  Open     {address}  in Edge or Chrome, and allow the microphone")
     print("  Stop     Ctrl+C\n")
     if not program:

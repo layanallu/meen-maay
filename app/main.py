@@ -38,7 +38,7 @@ async def _clean_up() -> None:
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     minutes.load_limits()
-    maker = asyncio.create_task(voices.make()) if config.OPENAI_API_KEY and not config.DEMO_MODE else None
+    maker = asyncio.create_task(voices.make()) if config.OPENAI_API_KEY and not config.DEMO_ASKED else None
     cleaner = asyncio.create_task(_clean_up()) if config.KEEP_DAYS > 0 else None
     yield
     for task in (cleaner, maker):
