@@ -88,4 +88,5 @@ def summary() -> dict:
                      for day in sorted({*days, *used})],
             "stories": {card["id"]: {"org": card["org"], "goal": _SLOT_RE.sub(lambda m: SLOTS.get(m[1], "…"), card["goal"]), "legit": card["legit"], "topic": topics[card["topic"]]["label"]}
                         for card in cards.values()},
-            "live": use | {"on": config.LIVE_CALLS, "price": live.PER_MINUTE, "spent": round(use["used"] * live.PER_MINUTE, 2)}}
+            "live": use | {"on": config.LIVE_CALLS, "price": live.PER_MINUTE, "spent": round(use["used"] * live.PER_MINUTE, 2),
+                            "budget": config.BUDGET_USD, "allSpent": round(minutes.spent(), 4)}}

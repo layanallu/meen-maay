@@ -8,7 +8,7 @@ from collections import defaultdict, deque
 
 import httpx
 
-from . import config, metrics, store
+from . import config, metrics, minutes, store
 
 
 class LLMError(RuntimeError):
@@ -81,10 +81,14 @@ def _by_speed(queue: list[dict]) -> list[dict]:
 def available() -> bool:
     """False when every model is paused, for example after running out of credit."""
     now = time.monotonic()
+    if minutes.over_budget():
+        return False
     return any(_paused.get(s["slot"], 0) <= now for name in config.LLM_CHAIN for s in _slots(name))
 
 
 def why_paused() -> list[str]:
+    if minutes.over_budget():
+        return ["http 402 budget"]
     now = time.monotonic()
     return [_why[s["slot"]] for name in config.LLM_CHAIN for s in _slots(name) if _paused.get(s["slot"], 0) > now]
 
@@ -130,6 +134,8 @@ def _pause(response: httpx.Response) -> tuple[float, str]:
     status = response.status_code
     if status != 429:
         return 300, f"http {status}"  # A bad key, an empty balance or a missing model does not fix itself
+    if re.search(r"spend_limit|credit_balance|insufficient_quota", response.text):
+        return 300, "http 402"  # OpenAI answers 429 for an empty balance and for a hard spend limit too
     if re.search(r"per[ _-]?day|daily|\b[TR]PD\b", response.text, re.IGNORECASE):
         return 1800, "http 429 daily"
     try:
@@ -218,6 +224,8 @@ async def chat(state: dict, agent: str, messages: list[dict], max_tokens: int = 
 async def _race(state: dict, agent: str, messages: list[dict], max_tokens: int,
                 temperature: float | None, background: bool, tools: list[dict] | None = None) -> str | dict:
     """Ask models in order. A slow caller reply races the next model; other work waits its turn."""
+    if minutes.over_budget():
+        raise LLMError("http 402 budget")
     temperature = config.TEMPERATURE if temperature is None else temperature
     # In a live call the caller does not use these models, so nothing is kept for him.
     queue = _candidates(state.get("provider"), background, 0 if state.get("live") else CALLER_RESERVE)

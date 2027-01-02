@@ -12,12 +12,14 @@ import logging
 import random
 import re
 import time
+import uuid
 from urllib.parse import urlsplit
 
 import websockets
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import agents, config, limits, scenarios
+from . import agents, config, limits, minutes, scenarios
+from .minutes import PER_MINUTE
 
 RATE = 24000
 # The Arabic pair, nader and yomna, is left out: both sound Egyptian. These speak Saudi as they are told to.
@@ -25,7 +27,6 @@ MALE_VOICES = ["cedar", "meridian", "stone"]
 FEMALE_VOICES = ["marin", "gleam", "willow"]
 VOICES = [*MALE_VOICES, *FEMALE_VOICES, "vesper", "cinder", "beacon", "ripple", "lino", "tanyang", "orkun",
           "halo", "delta", "aabha", "nira", "senda", "bailin", "yaz"]  # What the trial page offers
-PER_MINUTE = 0.05  # US dollars, by OpenAI's price list on 1 January 2027
 CODE_RE = re.compile(r"(رمز|كود)")
 MAX_CHUNK = 32_000  # Bytes. A normal one is 1,920, which is 40 ms
 log = logging.getLogger("uvicorn.error")
@@ -136,11 +137,38 @@ def own_page(socket: WebSocket) -> bool:
 
 def reason(error: dict) -> str:
     text = f"{error.get('code', '')} {error.get('type', '')} {error.get('message', '')}".lower()
-    for code, words in {"credit": ("credit", "quota", "billing"), "key": ("api_key", "api key", "auth"),
+    for code, words in {"credit": ("credit", "quota", "billing", "spend_limit"), "key": ("api_key", "api key", "auth"),
                         "policy": ("moderation", "policy", "content"), "model": ("model",), "limit": ("rate",)}.items():
         if any(word in text for word in words):
             return code
     return "down"
+
+
+def refusal(exc: websockets.InvalidStatus) -> str:
+    """Why the line did not open at all. Without a balance, or at a spend limit, OpenAI answers 429 as it does for a crowd."""
+    body = (exc.response.body or b"").decode(errors="replace")
+    known = reason({"message": body})
+    return known if known in {"credit", "policy"} else {401: "key", 403: "model", 404: "model", 402: "credit", 429: "limit"}.get(exc.response.status_code, "down")
+
+
+async def last_bill(line, wait: float = 2) -> float:
+    """Ends the session and waits for the seconds OpenAI itself counted. 0 when it does not say."""
+    try:
+        async with asyncio.timeout(wait):
+            await line.send(json.dumps({"type": "session.close"}))
+            async for raw in line:
+                if (event := json.loads(raw)).get("type") == "session.closed":
+                    return billed(event)
+    except (websockets.WebSocketException, TimeoutError, OSError):
+        pass
+    return 0
+
+
+def billed(event: dict) -> float:
+    try:
+        return float((event.get("usage") or {}).get("seconds") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
 
 
 async def _hear(socket: WebSocket, line) -> str:
@@ -197,40 +225,50 @@ async def call(socket: WebSocket) -> None:
     name = "".join(c for c in asked.get("name", "") if c.isalpha() or c == " ").strip()[:30] or "سارة"
     card = scenarios.cast(card_id, name)
     voice = asked.get("voice") if asked.get("voice") in VOICES else voice_for(card)
-    started, why = None, "down"
+    try:
+        with minutes.trial(f"trial-{uuid.uuid4().hex}") as bill:
+            await _trial(socket, card, name, voice, bill)
+    except minutes.Full:
+        await tell(socket, {"type": "error", "reason": "credit"})
+        await tell(socket, {"type": "end", "why": "credit", "seconds": 0})
+    try:
+        await socket.close()
+    except RuntimeError:
+        pass
+
+
+async def _trial(socket: WebSocket, card: dict, name: str, voice: str, bill: dict) -> None:
+    started, why, said = None, "down", 0.0
     try:
         async with websockets.connect(config.LIVE_URL, additional_headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
                                       max_size=4_000_000, open_timeout=10, close_timeout=2) as line:
+            started = time.monotonic()  # From here on it may cost money
             await line.send(json.dumps(start_message(card, name, voice, address=agents.guess_address(name))))
             async with asyncio.timeout(15):
                 while (first := json.loads(await line.recv())).get("type") != "session.started":
                     if first.get("type") in {"error", "session.closed"}:
+                        started = None
                         await socket.send_json({"type": "error", "reason": reason(first.get("error") or {})})
                         return
-            started = time.monotonic()
-            await socket.send_json({"type": "ready", "caller": card["caller"], "voice": voice, "limit": config.LIVE_SECONDS})
+            await socket.send_json({"type": "ready", "caller": card["caller"], "voice": voice, "limit": round(bill["seconds"])})
             sides = {asyncio.create_task(_hear(socket, line)), asyncio.create_task(_talk(socket, line, card))}
-            done, rest = await asyncio.wait(sides, timeout=config.LIVE_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+            done, rest = await asyncio.wait(sides, timeout=bill["seconds"], return_when=asyncio.FIRST_COMPLETED)
             for task in rest:
                 task.cancel()
             await asyncio.gather(*rest, return_exceptions=True)
             why = next(iter(done)).result() if done else "time"
             if not why.startswith("closed"):
-                await line.send(json.dumps({"type": "session.close"}))
+                said = await last_bill(line)
     except websockets.InvalidStatus as exc:
-        status = exc.response.status_code
-        await tell(socket, {"type": "error", "reason": {401: "key", 403: "model", 404: "model", 402: "credit", 429: "limit"}.get(status, "down")})
+        await tell(socket, {"type": "error", "reason": refusal(exc)})
     except (WebSocketDisconnect, websockets.WebSocketException, OSError, TimeoutError) as exc:
         log.warning("live: %s", type(exc).__name__)
         await tell(socket, {"type": "error", "reason": "down"})
     finally:
-        seconds = round(time.monotonic() - started) if started else 0
+        bill["used"] = max(said, time.monotonic() - started) if started else 0
+        seconds = round(bill["used"])
         await tell(socket, {"type": "end", "why": why, "seconds": seconds, "cost": round(seconds / 60 * PER_MINUTE, 3),
                              "legit": card["legit"], "giveaway": card["giveaway"]} if started else {"type": "end", "why": why, "seconds": 0})
-        try:
-            await socket.close()
-        except RuntimeError:
-            pass
 
 
 async def tell(socket: WebSocket, message: dict) -> None:

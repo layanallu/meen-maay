@@ -257,6 +257,7 @@ function drawMonth(data, first) {
   })), { limit: live.day });
   $("money-about").textContent = live.on ? `الحين: ${live.talking} يتكلمون و${live.waiting} ينتظرون، من ${live.lines} خطوط` : "المكالمة الحية مطفية.";
   bars($("money"), [
+    ...(live.budget ? [{ name: "من الميزانية كلها، صوت وتوكنز", value: share(live.allSpent, live.budget), extra: `${dollars(live.allSpent)} من ${dollars(live.budget)}`, part: live.allSpent / live.budget }] : []),
     { name: "من رصيد الدقايق كله", value: share(live.used, live.total), extra: `${number(live.used)} من ${number(live.total)} دقيقة`, part: live.used / live.total },
     { name: "من دقايق اليوم", value: share(live.usedToday, live.day), extra: `${number(live.usedToday)} من ${number(live.day)} دقيقة`, part: live.usedToday / live.day },
     { name: "صرفت على الصوت", value: dollars(live.spent), extra: `من $${(live.total * live.price).toFixed(2)}`, part: live.used / live.total },

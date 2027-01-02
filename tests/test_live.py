@@ -9,8 +9,9 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from websockets.sync.server import serve
 
-from app import config, live, scenarios
+from app import config, live, minutes, scenarios
 from app.main import app
+from tests.test_app import isolated  # noqa: F401
 
 HOME = {"origin": "http://testserver"}
 
@@ -103,3 +104,17 @@ def test_every_story_has_live_instructions():
         text = live.instructions(card, "سارة")
         assert "{" not in text and len(text) < 8000
         assert not card.get("code") or card["code"] not in text
+
+
+def test_the_trial_spends_from_the_same_budget(openai, monkeypatch):
+    before = minutes._used()
+    with open_call() as socket:
+        until(socket, "ready")
+        socket.send_text("hangup")
+        until(socket, "end")
+    assert 0 < minutes._used() - before < 5
+    monkeypatch.setattr(config, "BUDGET_USD", 0.06)
+    count = len(openai)
+    with open_call() as socket:
+        assert until(socket, "error")["reason"] == "credit"
+    assert len(openai) == count  # OpenAI was not even called

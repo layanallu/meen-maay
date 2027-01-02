@@ -80,6 +80,7 @@ class Call:
         self.awaited: list[tuple[str | None, float]] = []  # Messages sent but not seen on the phone yet
         self.shown_after = 0  # The player's replies when the last message showed up
         self.opened = False
+        self.billed = 0.0  # Seconds, by OpenAI's count
         self.over = asyncio.Event()
         self.saved = asyncio.Event()
 
@@ -156,6 +157,7 @@ class Call:
                 if reason in {"policy", "credit", "key"}:
                     return reason
             elif kind == "session.closed":
+                self.billed = live.billed(event)
                 # He never ends the call by himself, so a closed session is a failure unless we asked for it
                 return "policy" if "moderat" in str(event.get("reason")) else "down"
         return "down"
@@ -459,7 +461,7 @@ async def finish(call_id: str) -> None:
     if call:
         call.over.set()
         try:
-            await asyncio.wait_for(call.saved.wait(), READ_LIMIT + 4)
+            await asyncio.wait_for(call.saved.wait(), READ_LIMIT + 6)
         except TimeoutError:
             pass
 
@@ -497,14 +499,15 @@ async def serve(socket: WebSocket, call_id: str, lock: asyncio.Lock, close_call,
             call.began = call.sound = call.player_at = call.caller_at = time.monotonic()
             await socket.send_json({"type": "ready"})
             why = await call.run()
-            await line.send(json.dumps({"type": "session.close"}))
+            call.billed = call.billed or await live.last_bill(line)
     except websockets.InvalidStatus as exc:
         started = None
-        why = {401: "key", 403: "model", 404: "model", 402: "credit", 429: "limit"}.get(exc.response.status_code, "down")
+        why = live.refusal(exc)
     except (websockets.WebSocketException, WebSocketDisconnect, OSError, TimeoutError, RuntimeError) as exc:
         log.warning("live call: %s", type(exc).__name__)
     finally:
-        used = time.monotonic() - started if started else 0
+        # Connected time, silence included, because that is what is billed. OpenAI's own count wins when it is higher
+        used = max(call.billed, time.monotonic() - started) if started else 0
         failed = why in FAILED
         if why in {"credit", "key", "model"}:
             _refused.update(why=why, until=time.monotonic() + REST)

@@ -23,7 +23,7 @@ class StandIn:
 
     def __init__(self):
         self.got, self.lines, self.refuse, self.slow = queue.Queue(), queue.Queue(), None, 0
-        self.seen = []
+        self.seen, self.bill = [], 0
         self.server = serve(self.answer, "127.0.0.1", 0)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"ws://127.0.0.1:{self.server.socket.getsockname()[1]}"
@@ -37,7 +37,7 @@ class StandIn:
                     line.send(json.dumps({"type": "error", "error": {"code": self.refuse}} if self.refuse else {"type": "session.started"}))
                     self.lines.put(line)
                 elif event["type"] == "session.close":
-                    line.send(json.dumps({"type": "session.closed", "reason": "close_requested"}))
+                    line.send(json.dumps({"type": "session.closed", "reason": "close_requested", "usage": {"seconds": self.bill}}))
                 if event["type"] != "session.input_audio.append":
                     self.seen.append(event)
         except ConnectionClosed:
@@ -826,3 +826,62 @@ def test_a_call_goes_on_to_its_verdict_when_the_text_models_run_dry(client, gpt,
         until(socket, "end")
     result = client.post(f"/api/calls/{call_id}/end", json={"verdict": "scam"}).json()
     assert result["outcome"] == "fooled" and result["report"]["tip"] and sms(call_id) == ["code"]
+
+
+# --- Money ---
+
+def test_silence_is_counted_and_openai_has_the_last_word(client, gpt, monkeypatch):
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        time.sleep(0.5)  # Nobody says a word
+        socket.send_text("hangup")
+        until(socket, "end")
+    soon(lambda: not minutes._seats)
+    assert 0.5 <= minutes._used() < 3
+    gpt.bill = 42
+    call_id = ready(client, "someone-else")
+    before = minutes._used()
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        socket.send_text("hangup")
+        until(socket, "end")
+    soon(lambda: not minutes._seats)
+    assert minutes._used() - before == 42
+
+
+def test_the_app_itself_stops_at_the_budget(client, gpt, monkeypatch):
+    from app import metrics
+    monkeypatch.setattr(config, "BUDGET_USD", 1.0)
+    price = [1.0, 1.0, 1.0]
+    metrics.spent("watcher", "m", {"prompt_tokens": 800_000}, price)  # $0.80, and $0.05 stays for the agents, so $0.15 or 3 minutes of voice
+    body = {"player": PLAYER, "name": "سارة", "live": True}
+    assert client.post("/api/calls", json=body).json()["short"] == 180
+    metrics.spent("watcher", "m", {"prompt_tokens": 120_000}, price)
+    assert client.post("/api/calls", json=body).json()["detail"] == "live:total"
+    metrics.spent("watcher", "no-price", {"prompt_tokens": 100_000}, None)  # Counted as an expensive one
+    monkeypatch.setattr(config, "DEMO_MODE", False)
+    assert minutes.over_budget() and not llm.available()
+    with pytest.raises(llm.LLMError, match="402"):
+        asyncio.run(llm.chat({"id": "x"}, "watcher", []))
+
+
+def test_a_call_that_holds_the_last_money_keeps_its_agents(client, gpt, monkeypatch):
+    monkeypatch.setattr(config, "BUDGET_USD", 0.25)
+    call_id = ready(client)
+    assert minutes.begin(call_id) == pytest.approx(240)
+    assert not minutes.over_budget() and minutes.spent() < 0.01
+    minutes.settle(call_id, 300)
+    assert minutes.over_budget()
+
+
+@pytest.mark.parametrize("code", ["project_spend_limit_exceeded", "credit_balance_exhausted"])
+def test_a_spend_limit_is_not_read_as_a_crowd(code):
+    import httpx
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+    body = json.dumps({"error": {"code": code}})
+    assert live.refusal(InvalidStatus(Response(429, "", Headers(), body.encode()))) == "credit"
+    assert live.refusal(InvalidStatus(Response(429, "", Headers(), b"{}"))) == "limit"
+    assert llm._pause(httpx.Response(429, text=body)) == (300, "http 402")

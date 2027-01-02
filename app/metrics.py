@@ -7,6 +7,9 @@ from collections import Counter, defaultdict
 from . import config, store
 
 
+UNKNOWN = 4.0  # Dollars for a million tokens, when the price is not in providers.json
+
+
 def _percentile(values: list[int], share: float) -> int:
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(len(ordered) * share))] if ordered else 0
@@ -59,6 +62,14 @@ def spent(agent: str, model: str, usage: dict, price: list[float] | None) -> Non
     else:
         counts["unpriced"] = read + wrote
     store.tally({f"text:{what}:{agent}:{model}": count for what, count in counts.items() if count})
+
+
+def text_cost() -> float:
+    """Dollars for the text models since the beginning. A model without a known price counts as an expensive one."""
+    with store._db() as db:
+        row = db.execute("""SELECT COALESCE(SUM(CASE WHEN name LIKE 'text:cost:%' THEN count END), 0) AS cost,
+                            COALESCE(SUM(CASE WHEN name LIKE 'text:unpriced:%' THEN count END), 0) AS unpriced FROM tally""").fetchone()
+    return row["cost"] + row["unpriced"] * UNKNOWN / 1e6
 
 
 def today(player: str) -> dict:

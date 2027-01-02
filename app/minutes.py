@@ -10,10 +10,13 @@ import json
 import math
 import secrets
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
-from . import config, store
+from . import config, metrics, store
 
+PER_MINUTE = 0.05  # US dollars, by OpenAI's price list on 1 January 2027. Silence and waiting cost the same as talking
+FOR_TEXT = 0.05  # Dollars the voice leaves for the agents behind the last calls
 LEAST = 60  # Seconds. With less than this left there is no time for a story
 HOLD = 45  # Seconds a line waits for the player to answer
 GONE = 12  # Seconds without a sign before someone loses their place in the queue
@@ -79,9 +82,11 @@ def _returning() -> float:
 
 def _left(player: str, net: str) -> dict[str, float]:
     """Seconds nobody has spent or been promised, for each limit."""
-    day = today()
+    day, total = today(), config.LIVE_MINUTES_TOTAL * 60
+    if config.BUDGET_USD:
+        total = min(total, (config.BUDGET_USD - FOR_TEXT - metrics.text_cost()) / PER_MINUTE * 60)
     return {
-        "total": config.LIVE_MINUTES_TOTAL * 60 - _used() - _held(),
+        "total": total - _used() - _held(),
         "day": day_limit() * 60 - _used("day=?", day) - _held(),
         "player": config.LIVE_MINUTES_PLAYER * 60 - _used("day=? AND player=? AND NOT free", day, player) - _held(player=player),
         "network": config.LIVE_MINUTES_NETWORK * 60 - _used("day=? AND network=? AND NOT free", day, net) - _held(network=net),
@@ -98,6 +103,42 @@ def allowance(player: str, net: str) -> float:
                 raise Busy(whose)
             raise Full(whose)
     return min(config.LIVE_SECONDS, *left.values())
+
+
+def spent() -> float:
+    """Dollars since the beginning, for the voice and the text models. Calls in progress count for what they have lasted."""
+    now = time.monotonic()
+    ahead = sum(max(0, s.seconds - (now - s.began)) for s in _seats.values() if s.active)
+    return (_used() - ahead) / 60 * PER_MINUTE + metrics.text_cost()
+
+
+def over_budget() -> bool:
+    return config.BUDGET_USD > 0 and spent() >= config.BUDGET_USD
+
+
+def _book(call_id: str, player: str | None, net: str | None, seconds: float) -> None:
+    """Written in full at once. If the server stops in the middle, the bill is guessed too high, never too low."""
+    with store._db() as db:
+        db.execute("INSERT INTO live_use VALUES (?,?,?,?,?,0) ON CONFLICT(call_id) DO UPDATE SET seconds=seconds+excluded.seconds",
+                   (call_id, today(), player, net, seconds))
+
+
+def _correct(call_id: str, booked: float, seconds: float, free: bool) -> None:
+    with store._db() as db:
+        db.execute("UPDATE live_use SET seconds=MAX(0, seconds-?), free=? WHERE call_id=?", (booked - seconds, int(free), call_id))
+
+
+@contextmanager
+def trial(call_id: str):
+    """The trial page spends the same money. Yields the longest it may last, and takes what it really lasted in "used"."""
+    bill = {"seconds": min(config.LIVE_SECONDS, _left("", "")["total"]), "used": 0.0}
+    if bill["seconds"] < min(LEAST, config.LIVE_SECONDS):
+        raise Full("total")
+    _book(call_id, None, None, bill["seconds"])
+    try:
+        yield bill
+    finally:
+        _correct(call_id, bill["seconds"], bill["used"], True)
 
 
 def is_last(call_id: str) -> bool:
@@ -171,10 +212,7 @@ def begin(call_id: str) -> float | None:
     if not seat or seat.active:
         return None
     seat.active, seat.began = True, time.monotonic()
-    with store._db() as db:
-        # Written in full at once. If the server stops in the middle, the bill is guessed too high, never too low.
-        db.execute("INSERT INTO live_use VALUES (?,?,?,?,?,0) ON CONFLICT(call_id) DO UPDATE SET seconds=seconds+excluded.seconds",
-                   (call_id, today(), seat.player, seat.network, seat.seconds))
+    _book(call_id, seat.player, seat.network, seat.seconds)
     return seat.seconds
 
 
@@ -182,8 +220,7 @@ def settle(call_id: str, seconds: float, free: bool = False) -> None:
     """The line closed. Seconds not used go back, and a call that failed does not count against the player."""
     seat = _seats.pop(call_id, None)
     if seat and seat.active:
-        with store._db() as db:
-            db.execute("UPDATE live_use SET seconds=MAX(0, seconds-?), free=? WHERE call_id=?", (seat.seconds - seconds, int(free), call_id))
+        _correct(call_id, seat.seconds, seconds, free)
 
 
 def release(call_id: str) -> None:

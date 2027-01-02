@@ -74,6 +74,8 @@ LIVE_SECONDS = int(os.getenv("LIVE_SECONDS", "300"))  # The caller wraps up a mi
 LIVE_LINES = int(os.getenv("LIVE_LINES", "5"))  # Calls at the same moment. Others wait in a queue
 # Minutes of live calls. The total covers the whole prepaid credit and never resets, so raise it after adding credit.
 LIVE_MINUTES_TOTAL = float(os.getenv("LIVE_MINUTES_TOTAL", "280"))
+# US dollars for the voice and every text model together, since the beginning. At this amount the app itself stops asking. 0 is no limit.
+BUDGET_USD = float(os.getenv("BUDGET_USD", "15" if LIVE_CALLS else "0"))
 LIVE_MINUTES_DAY = float(os.getenv("LIVE_MINUTES_DAY", "50"))
 LIVE_BIG_DAY = os.getenv("LIVE_BIG_DAY", "").strip()  # A date such as 2027-01-20, when more people are expected
 LIVE_MINUTES_BIG_DAY = float(os.getenv("LIVE_MINUTES_BIG_DAY", "100"))

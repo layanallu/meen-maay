@@ -218,6 +218,7 @@ flowchart LR
 | `ADMIN_KEY` | empty | Opens the dashboard from another machine, at `/dashboard.html#key` |
 | `LIVE_CALLS` | `0` | `1` makes the live call the normal call: both sides talk at once through GPT-Live. Needs `OPENAI_API_KEY` |
 | `LIVE_LINES` | `5` | Live calls at the same moment. Later players wait, and their phone rings when a line is free |
+| `BUDGET_USD` | `15` with live calls | The app stops at this amount, voice and text together |
 | `LIVE_MINUTES_TOTAL`, `_DAY` | `280`, `50` | Live minutes for everyone, in all and each day |
 | `LIVE_BIG_DAY`, `LIVE_MINUTES_BIG_DAY` | empty, `100` | A date with its own daily minutes, such as the day of a post |
 | `LIVE_MINUTES_PLAYER`, `_NETWORK` | `10`, `20` | Live minutes a day for one browser, and for one network |
