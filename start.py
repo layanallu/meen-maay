@@ -4,6 +4,7 @@
     python start.py --setup    change the keys
     python start.py --demo     no keys: callers read written lines
     python start.py --live     tries the live call, where you can cut in. Needs a paid OpenAI key
+    python start.py --game     the whole game with live calls and every agent. Same paid key, stops at $5
     python start.py --phone    also opens a link and a QR code for a real phone
 """
 
@@ -41,9 +42,11 @@ def main() -> None:
         os.environ.setdefault("CLIENT_IP_HEADER", "cf-connecting-ip")  # Cloudflare sets it on every request
     if "--live" in options:
         setup.run_live()
+    if "--game" in options:
+        setup.run_game()
     if "--demo" in options:
         os.environ["DEMO_MODE"] = "1"
-    elif "--live" not in options and sys.stdin.isatty() and ("--setup" in options or not any(setup.saved().values())):
+    elif not options & {"--live", "--game"} and sys.stdin.isatty() and ("--setup" in options or not any(setup.saved().values())):
         setup.run()
 
     from app import config  # Read only now, after the keys are in place
@@ -53,7 +56,7 @@ def main() -> None:
     address = f"http://localhost:{port}" + ("/live.html" if "--live" in options else "")
     print("\nMeen Maay")
     print(f"  Callers  {'written lines, demo mode' if config.DEMO_MODE else models}")
-    print(f"  Voice    {'Groq, Saudi Arabic' if config.PROVIDERS['groq']['key'] and not config.DEMO_MODE else 'the browser. Edge has an Arabic voice'}")
+    print(f"  Voice    {'GPT-Live' if config.LIVE_CALLS and config.OPENAI_API_KEY else 'Groq, Saudi Arabic' if config.PROVIDERS['groq']['key'] and not config.DEMO_MODE else 'the browser. Edge has an Arabic voice'}")
     print(f"  Open     {address}  in Edge or Chrome, and allow the microphone")
     print("  Stop     Ctrl+C\n")
     if not program:

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from websockets.sync.server import serve
 
-from app import config, live, minutes, scenarios
+from app import config, live, minutes, scenarios, setup
 from app.main import app
 from tests.test_app import isolated  # noqa: F401
 
@@ -118,3 +118,20 @@ def test_the_trial_spends_from_the_same_budget(openai, monkeypatch):
     with open_call() as socket:
         assert until(socket, "error")["reason"] == "credit"
     assert len(openai) == count  # OpenAI was not even called
+
+
+def test_callers_have_their_own_manner():
+    casts = [scenarios.cast("sale_scam", "سارة") for _ in range(40)]
+    assert len({card["manner"] for card in casts}) > 4
+    assert all(card["manner"] in live.instructions(card, "سارة") for card in casts)
+    # The courier's broken Arabic is already a manner of its own
+    courier = scenarios.cast("delivery_real", "سارة")
+    assert not courier["manner"] and "كيرلا" in live.instructions(courier, "سارة") and live.voice_for(courier) == "cedar"
+
+
+def test_one_command_starts_the_whole_game(monkeypatch):
+    asked = []
+    monkeypatch.setattr(setup, "run_live", lambda: asked.append(1))
+    monkeypatch.setattr(setup.os, "environ", env := {})
+    setup.run_game()
+    assert asked and env["LIVE_CALLS"] == "1" and env["LLM_CHAIN"] == "openai" and float(env["BUDGET_USD"]) == 5

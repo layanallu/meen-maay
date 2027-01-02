@@ -262,6 +262,14 @@ def run_live() -> None:
         os.environ[LIVE_KEY["name"]] = value
 
 
+def run_game() -> None:
+    """The whole game with live calls, every agent on the same OpenAI key. For one tester, so the day is long and the budget small."""
+    run_live()
+    for name, value in {"LIVE_CALLS": "1", "LLM_CHAIN": "openai", "BUDGET_USD": "5", "LIVE_MINUTES_PLAYER": "50",
+                        "LIVE_MINUTES_NETWORK": "50"}.items():
+        os.environ[name] = value
+
+
 if __name__ == "__main__":
     try:
         run()

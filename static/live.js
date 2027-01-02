@@ -77,6 +77,7 @@ $("setup").addEventListener("submit", (event) => {
       $("state").textContent = `معك ${caller}. الصوت: ${voice}`;
       note("note", `رد ${caller}، بصوت ${voice}`);
     },
+    onGap: (ms) => note("note", `فجوة ${ms} مللي ثانية في صوت المتصل`),
     onCut: () => note("note", "اللاعب قاطع، فسكت المتصل"),
     onWords: words,
     onLevel: (level) => { $("level").value = level; },

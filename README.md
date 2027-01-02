@@ -233,6 +233,7 @@ flowchart LR
 | Command | What it does |
 |---|---|
 | `python start.py` | Starts the app, and asks for keys the first time |
+| `python start.py --game` | The whole game with live calls and every agent. Needs a paid OpenAI key, and stops at $5 |
 | `python start.py --demo` | Starts without keys |
 | `python start.py --phone` | Also opens a link and a QR code for a real phone |
 | `python -m uvicorn app.main:app --port 8000` | Starts the server alone, with the keys already in `.env` |
