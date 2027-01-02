@@ -34,34 +34,24 @@ SAUDI = (
 # name: (description, lines that guide it)
 DESIGNS = {
     "rafiq-2": (COURIER.format(who="In his forties, with a warm, medium-low, slightly rough voice, patient and friendly."), COURIER_LINES),
-    "rafiq-4": (COURIER.format(who="In his fifties, with a deep, warm, slightly rough voice, unhurried and kind. His accent is very strong, "
-                                   "stronger than his years in Riyadh would suggest."), COURIER_LINES),
     "saudi-1": (SAUDI.format(who="man in his mid twenties", how="Bright, fast and playful, with a smile in the voice and quick changes of pitch."),
                 "هلا والله! شف، أنا توني طالع من الدوام والدنيا زحمة، بس قلت أكلمك قبل لا يروح علي. لا والله؟ هههه، عليك نور. طيب وش رايك، نخلصها الحين؟"),
     "saudi-2": (SAUDI.format(who="man in his late fifties", how="Deep, slow and weathered, with long vowels, calm pauses and quiet authority."),
                 "يا هلا، حياك الله. على مهلك، ما احنا مستعجلين. أنا رجال كبير وأحب الأمور تمشي بهدوء. إيه، زين. أجل خلنا نتفاهم على الشي هذا."),
-    "saudi-3": (SAUDI.format(who="woman in her thirties", how="Warm, expressive and a little amused, with lively intonation and clear emphasis."),
-                "هلا هلا، كيف الحال؟ لا لحظة، خلني أشوف. إيه لقيتها. والله معليش على الإزعاج، بس الموضوع ما ياخذ دقيقة. أما عاد! طيب، وش تبيني أسوي؟"),
     "saudi-4": (SAUDI.format(who="man in his thirties", how="Confident, warm and medium-low, relaxed rhythm, sounds like a friendly man you already know."),
                 "هلا والله، كيف الحال؟ عساك طيب. شف، أنا داق عليك بخصوص الموضوع اللي تكلمنا فيه قبل يومين، وقلت أخلصه معك الحين بدل ما نأجله. لا لا، ما عليك، السالفة بسيطة وما تاخذ دقيقتين. إيه بالضبط، كذا عليك نور. طيب، خلني أقرأ لك اللي عندي، وإذا فيه شي مو واضح وقفني وقل لي. الجو اليوم حار والدائري زحمة، فقلت أجلس في السيارة وأكلمك براحتي. وش رايك، يناسبك العصر ولا المغرب أحسن لك؟"),
-    "saudi-5": (SAUDI.format(who="man in his forties", how="Dry, slightly hoarse and matter of fact, short falling sentences, a busy man who has things to do."),
-                "هلا والله، كيف الحال؟ عساك طيب. شف، أنا داق عليك بخصوص الموضوع اللي تكلمنا فيه قبل يومين، وقلت أخلصه معك الحين بدل ما نأجله. لا لا، ما عليك، السالفة بسيطة وما تاخذ دقيقتين. إيه بالضبط، كذا عليك نور. طيب، خلني أقرأ لك اللي عندي، وإذا فيه شي مو واضح وقفني وقل لي. الجو اليوم حار والدائري زحمة، فقلت أجلس في السيارة وأكلمك براحتي. وش رايك، يناسبك العصر ولا المغرب أحسن لك؟"),
-    "saudi-6": (SAUDI.format(who="woman in her twenties", how="Clear, light and quick, friendly and confident, with natural laughter close to the surface."),
-                "هلا هلا، كيفك؟ عساك بخير. والله كنت بدق عليك الصبح بس انشغلت، وقلت ما يصير أنسى. شوف، الموضوع بسيط مرة، بس أبغاك تركز معي دقيقة وحدة. لا والله؟ أما عاد! طيب الحمدلله إنها جت على كذا. إيه، هذا اللي أقصده بالضبط. خلني أشيك لك الحين، ثانية بس. لقيتها، كل شي تمام. وإذا ما يناسبك اليوم، عادي نخليها بكرة العصر، أنا موجودة لين الساعة خمس. وش قلت؟"),
     "saudi-7": (SAUDI.format(who="woman in her forties", how="Lower, calm and capable, polite but firm, measured pace."),
                 "هلا هلا، كيفك؟ عساك بخير. والله كنت بدق عليك الصبح بس انشغلت، وقلت ما يصير أنسى. شوف، الموضوع بسيط مرة، بس أبغاك تركز معي دقيقة وحدة. لا والله؟ أما عاد! طيب الحمدلله إنها جت على كذا. إيه، هذا اللي أقصده بالضبط. خلني أشيك لك الحين، ثانية بس. لقيتها، كل شي تمام. وإذا ما يناسبك اليوم، عادي نخليها بكرة العصر، أنا موجودة لين الساعة خمس. وش قلت؟"),
 }
-# Everything that can be listened to, with where its sound comes from: name, a woman's voice, words for the page.
-# OpenAI has no built-in Saudi voice. Its two Arabic ones, nader and yomna, are Egyptian, so they are left out.
-MADE = [("saudi-1", False, "سعودي شاب مرح"), ("saudi-4", False, "سعودي ثلاثيني واثق"), ("saudi-5", False, "سعودي أربعيني جاف"),
-        ("saudi-2", False, "سعودي كبير رزين"), ("saudi-6", True, "سعودية شابة سريعة"), ("saudi-3", True, "سعودية ثلاثينية معبّرة"),
-        ("saudi-7", True, "سعودية أربعينية هادية"), ("rafiq-2", False, "رفيق الشايب"), ("rafiq-4", False, "رفيق الشايب، لكنته أقوى")]
+# The voices layan kept after hearing 47 of them: name, a woman's voice, words for the page. OpenAI has no built-in Saudi
+# voice, and its two Arabic ones, nader and yomna, are Egyptian. saudi-1 and saudi-2 are not judged yet, so no caller gets them.
+MADE = [("saudi-4", False, "سعودي ثلاثيني واثق"), ("saudi-1", False, "سعودي شاب مرح"), ("saudi-2", False, "سعودي كبير رزين"),
+        ("saudi-7", True, "سعودية أربعينية هادية"), ("rafiq-2", False, "رفيق الشايب")]
 BUILT_IN = [(name, sex == "f", origin) for origin, group in {
-    "عام": "cedar:m marin:f", "تركي": "orkun:m yaz:f", "أمريكي": "meridian:m gleam:f cinder:m delta:f", "بريطاني": "vesper:m halo:f",
-    "إيرلندي": "stone:m willow:f", "أسترالي": "ripple:m pearl:f quartz:f", "فلبيني": "beacon:m", "هندي": "aabha:f nira:f",
-    "إسباني": "lino:m senda:f", "مكسيكي": "destello:m luciernaga:f", "أرجنتيني": "compas:m hornero:m calandria:f",
-    "برازيلي": "tempo:m bossa:f", "فرنسي": "sillage:m brise:f", "ألماني": "flitz:m nuri:f juni:f", "صيني": "tanyang:m bailin:f",
-    "ياباني": "shida:m harema:f", "كوري": "sandeul:m noeul:f"}.items() for name, sex in (item.split(":") for item in group.split())]
+    "عام": "cedar:m marin:f", "تركي": "yaz:f", "أمريكي": "cinder:m gleam:f", "بريطاني": "vesper:m", "إيرلندي": "stone:m",
+    "أسترالي": "pearl:f quartz:f", "هندي": "nira:f", "مكسيكي": "luciernaga:f", "أرجنتيني": "compas:m hornero:m", "برازيلي": "tempo:m",
+    "فرنسي": "sillage:m", "ألماني": "nuri:f", "ياباني": "shida:m", "كوري": "noeul:f"}.items()
+    for name, sex in (item.split(":") for item in group.split())]
 CATALOG = {name: {"name": name, "female": female, "label": label, "made": name in DESIGNS} for name, female, label in [*MADE, *BUILT_IN]}
 _made: dict[str, str] = {}
 _why: dict[str, str] = {}  # Why a voice is still missing, for the trial page
@@ -116,6 +106,12 @@ def why_missing(name: str) -> str:
 
 def made(name: str) -> bool:
     return name in _made
+
+
+def for_callers(female: bool) -> list[str]:
+    """Any of these suits any caller, so that a voice never gives away who is honest. The courier's is his alone."""
+    saudi = ["saudi-7" if female else "saudi-4"]
+    return [name for name in saudi if made(name)] + [name for name, woman, _ in BUILT_IN if woman == female]
 
 
 def sent(name: str) -> str | dict:

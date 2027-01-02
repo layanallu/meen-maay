@@ -146,7 +146,7 @@ def test_voices_are_made_once_and_used(monkeypatch, tmp_path):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             asked.append(body)
-            known = "saudi-3" not in body["name"]
+            known = "saudi-7" not in body["name"]
             self.send_response(200 if known else 400)
             self.end_headers()
             self.wfile.write(json.dumps({"id": f"voice_{len(asked)}"} if known else {"error": "no"}).encode())
@@ -170,7 +170,7 @@ def test_voices_are_made_once_and_used(monkeypatch, tmp_path):
     assert live.start_message(courier, "سارة", "cedar")["session"]["audio"]["output"]["voice"] == "cedar"
     voices._made.clear()  # A restart reads them back, and only the one that failed is asked for again
     asyncio.run(voices.make())
-    assert voices.made("rafiq-2") and not voices.made("saudi-3") and len(asked) == len(voices.DESIGNS) + 3 and "400" in voices.why_missing("saudi-3")
+    assert voices.made("rafiq-2") and not voices.made("saudi-7") and len(asked) == len(voices.DESIGNS) + 3 and "400" in voices.why_missing("saudi-7")
     server.shutdown()
 
 
@@ -180,19 +180,26 @@ def test_a_voice_gets_a_caller_of_its_own_gender():
         assert scenarios.cast("telecom_late", "سارة", "female")["gender"] == "female"
 
 
+def test_callers_only_get_the_voices_that_were_kept(monkeypatch):
+    men, women = voices.for_callers(False), voices.for_callers(True)
+    assert len(men) == 9 and len(women) == 9 and "stone" in men and not {"meridian", "willow", "saudi-4", "saudi-7"} & {*men, *women}
+    monkeypatch.setattr(voices, "_made", dict.fromkeys(voices.DESIGNS, "voice_1"))
+    assert voices.for_callers(False) == ["saudi-4", *men] and voices.for_callers(True) == ["saudi-7", *women]
+
+
 def test_every_voice_can_be_heard_once_and_replayed_for_free(openai, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "samples.db")
     monkeypatch.setattr(audition, "QUIET", 0.3)
     monkeypatch.setattr(audition, "_loud", lambda sound: len(openai) < 8)
     client = TestClient(app)
     listed = client.get("/api/voices").json()["voices"]
-    assert {"orkun", "saudi-4"} <= {v["name"] for v in listed} and not {"nader", "yomna"} & {v["name"] for v in listed}
-    first = client.get("/api/voices/orkun")
+    assert {"yaz", "saudi-4"} <= {v["name"] for v in listed} and not {"nader", "yomna"} & {v["name"] for v in listed}
+    first = client.get("/api/voices/yaz")
     assert first.status_code == 200 and first.content[:4] == b"RIFF"
     asked = len(openai)
-    assert client.get("/api/voices/orkun").content == first.content and len(openai) == asked
-    assert openai[1]["session"]["audio"]["output"]["voice"] == "orkun"
+    assert client.get("/api/voices/yaz").content == first.content and len(openai) == asked
+    assert openai[1]["session"]["audio"]["output"]["voice"] == "yaz"
     monkeypatch.setattr(live, "make_again", lambda: None)
     assert client.get("/api/voices/saudi-4").json()["detail"] == "voice"
     assert client.get("/api/voices/nobody").status_code == 404
-    assert client.get("/api/voices/orkun", headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    assert client.get("/api/voices/yaz", headers={"sec-fetch-site": "cross-site"}).status_code == 403

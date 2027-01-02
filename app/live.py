@@ -22,9 +22,6 @@ from . import agents, config, limits, minutes, scenarios, voices
 from .minutes import PER_MINUTE
 
 RATE = 24000
-# The Arabic pair, nader and yomna, is left out: both sound Egyptian. These speak Saudi as they are told to.
-MALE_VOICES = ["cedar", "meridian", "stone"]
-FEMALE_VOICES = ["marin", "gleam", "willow"]
 CODE_RE = re.compile(r"(رمز|كود)")
 MAX_CHUNK = 32_000  # Bytes. A normal one is 1,920, which is 40 ms
 log = logging.getLogger("uvicorn.error")
@@ -123,7 +120,7 @@ def voice_for(card: dict) -> str:
     """Any caller can have any of them, so the voice never tells who is honest. A caller with an accent keeps the one chosen for it."""
     if own := card.get("live_voice"):
         return own if own not in voices.DESIGNS or voices.made(own) else "cedar"
-    return random.choice(FEMALE_VOICES if card["gender"] == "female" else MALE_VOICES)
+    return random.choice(voices.for_callers(card["gender"] == "female"))
 
 
 def start_message(card: dict, name: str, voice: str, served: bool = False, extra: str = "",
