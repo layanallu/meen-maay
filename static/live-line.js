@@ -2,6 +2,8 @@
 
 const RATE = 24000;
 const PIECE = 0.04; // Seconds in each microphone piece
+const LEAD = 0.15; // Seconds of the caller kept ready, so a late piece leaves no gap
+const MOST_LEAD = 0.45;
 const SPEECH = 0.35; // A cough or a door is shorter than this, a sentence is longer
 
 // The caller gets quieter while the player makes a sound, and stops only when it turns out to be speech.
@@ -19,12 +21,14 @@ export function ducker(floor = 0.004) {
 }
 
 export class LiveLine {
-  // handlers: onReady, onWords(who, text), onInbox, onLevel(level), onEnd(message), onMic(allowed), onOther(message)
+  // handlers: onReady, onWords(who, text), onInbox, onLevel(level), onEnd(message), onMic(allowed), onCut, onGap(ms), onOther(message)
   constructor(handlers) {
     this.handlers = handlers;
     this.queue = new Set();
     this.next = 0;
     this.duck = ducker();
+    this.lead = LEAD;
+    this.arrived = 0;
     this.ready = false;
     this.muted = false;
     this.closed = false;
@@ -84,17 +88,31 @@ export class LiveLine {
     const source = this.audio.createBufferSource();
     source.buffer = buffer;
     source.connect(this.gain);
-    this.next = Math.max(this.next, this.audio.currentTime + 0.06);
+    const now = this.audio.currentTime;
+    if (this.next < now) {
+      // Pieces that were still coming and ran dry are a gap the player hears. More is kept ready from then on.
+      if (this.next && now - this.arrived < 1) {
+        this.handlers.onGap?.(Math.round((now - this.next) * 1000));
+        this.lead = Math.min(MOST_LEAD, this.lead + 0.1);
+      }
+      this.next = now + this.lead;
+    }
+    this.arrived = now;
     source.start(this.next);
     this.next += buffer.duration;
     this.queue.add(source);
     source.onended = () => this.queue.delete(source);
   }
 
+  // Sound arrives faster than it is heard, so the caller may still be in the middle of his sentence
+  speaking() {
+    return this.next > this.audio.currentTime;
+  }
+
   clear() {
     this.queue.forEach((source) => source.stop());
     this.queue.clear();
-    this.next = this.audio.currentTime;
+    this.next = 0;
   }
 
   heard({ audio, level }) {
@@ -103,9 +121,12 @@ export class LiveLine {
     if (this.ready && !this.ending && this.socket?.readyState === WebSocket.OPEN) this.socket.send(audio);
     const now = this.audio.currentTime;
     const mode = this.duck(level, this.next > now);
-    this.gain.gain.setTargetAtTime(this.volume * (mode === "full" ? 1 : 0.3), now, 0.04);
+    this.gain.gain.setTargetAtTime(this.volume * ({ full: 1, soft: 0.7, stop: 0.3 })[mode], now, 0.04);
     // The caller decides by himself when to stop. Anything he had already sent would still play over the player.
-    if (mode === "stop" && this.next - now > 0.5) this.clear();
+    if (mode === "stop" && this.next - now > 0.5) {
+      this.clear();
+      this.handlers.onCut?.();
+    }
   }
 
   tell(text) {

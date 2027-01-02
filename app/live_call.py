@@ -28,7 +28,7 @@ STUCK = 15  # An ending that was decided but never spoken
 PATIENT = 30  # The same, for a player who writes with the microphone off
 SILENT = 15  # Then he asks "hello?", and hangs up after the same time again
 GONE = 10  # No sound at all from the page: it was closed, or the phone put it to sleep
-SHOWN = 6  # The page normally says when a message shows up. Without that, he is told to ask
+SHOWN = 12  # The page normally says when a message shows up. Without that, he is told to ask
 ANSWER_SOON = 4  # He asked for something and still hears nothing, so he learns that it is being worked on
 ANSWER_BY = 11  # Every request has its final answer by now, whatever happened to the operator
 LAST_MINUTE = 60  # The player is told when this much is left of the day's minutes
@@ -337,7 +337,7 @@ class Call:
         if promise is not asyncio.current_task():
             promise.cancel()
         took = time.monotonic() - began
-        insights.handed("operator", how, took)
+        insights.handed("operator", "ok" if how == "early" else how, took)
         store.log(self.id, "operator", "answer", int(took * 1000), {"how": how})
         await self.tell_caller(kind, content, delegation)
         return True
@@ -364,6 +364,9 @@ class Call:
                 on_its_way = "زميلك أرسل الرسالة وهي في الطريق لجواله. لا تقول وصلت للحين."
                 if not await self.answer(delegation, "thinking", on_its_way) and delegation:
                     await self.tell_caller("thinking", on_its_way)  # Later than his answer, and still true
+            elif done["why"] == "early":
+                await self.answer(delegation, "instructions", "ما انرسل شي، لأنه للحين ما فهم السالفة أو ما وافق. وضّحها له بجملة قصيرة واسمع رده، "
+                                  "وإذا وافق فوّض لزميلك مرة ثانية.", "early")
             else:
                 await self.answer(delegation, "instructions", "ما انرسل شي جديد. اللي انرسل قبل موجود في رسايل جواله. كمّل معه عادي بجملة قصيرة."
                                   if done["why"] == "already sent" else "ما انرسل شي. كمّل معه من اللي تعرفه بجملة قصيرة.",
@@ -486,13 +489,13 @@ async def serve(socket: WebSocket, call_id: str, lock: asyncio.Lock, close_call,
     call.last = minutes.is_last(call_id)
     call.card = state["card"]
     _calls[call_id] = call
-    why, started = "down", None
+    why, started, voice = "down", None, live.voice_for(call.card)
     try:
         async with websockets.connect(config.LIVE_URL, additional_headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
                                       max_size=4_000_000, open_timeout=8, close_timeout=2) as line:
             call.line = line
             started = time.monotonic()  # From here on it may cost money
-            await line.send(json.dumps(live.start_message(call.card, state["name"], live.voice_for(call.card), True, _extra(state),
+            await line.send(json.dumps(live.start_message(call.card, state["name"], voice, True, _extra(state),
                                                          state.get("address", "unknown"), state.get("tactic", ""))))
             async with asyncio.timeout(10):
                 while (first := json.loads(await line.recv())).get("type") != "session.started":
@@ -524,7 +527,7 @@ async def serve(socket: WebSocket, call_id: str, lock: asyncio.Lock, close_call,
                 await call.settle()
             async with lock:
                 state = store.load_call(call_id) | {"live_seconds": round(used, 1)}
-                store.log(call_id, "system", "line", int(used * 1000), {"why": why})
+                store.log(call_id, "system", "line", int(used * 1000), {"why": why, "voice": voice})
                 if failed:
                     drop_call(state, f"live:{why}")
                 elif state["status"] == "active":

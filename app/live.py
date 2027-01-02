@@ -18,18 +18,14 @@ from urllib.parse import urlsplit
 import websockets
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import agents, config, limits, minutes, scenarios
+from . import agents, config, limits, minutes, scenarios, voices
 from .minutes import PER_MINUTE
 
 RATE = 24000
-# The Arabic pair, nader and yomna, is left out: both sound Egyptian. These speak Saudi as they are told to.
-MALE_VOICES = ["cedar", "meridian", "stone"]
-FEMALE_VOICES = ["marin", "gleam", "willow"]
-VOICES = [*MALE_VOICES, *FEMALE_VOICES, "vesper", "cinder", "beacon", "ripple", "lino", "tanyang", "orkun",
-          "halo", "delta", "aabha", "nira", "senda", "bailin", "yaz"]  # What the trial page offers
 CODE_RE = re.compile(r"(رمز|كود)")
 MAX_CHUNK = 32_000  # Bytes. A normal one is 1,920, which is 40 ms
 log = logging.getLogger("uvicorn.error")
+_again: set[asyncio.Task] = set()
 
 SOCIAL = (
     "عايش في الرياض، وهذا يبان في سوالفك: زحمة الدائري، القهوة، الدوري، الجو، رمضان والعيد، الاستراحة والكشتات. "
@@ -51,6 +47,7 @@ def _messages_policy(card: dict) -> str:
         "فوّض لزميلك إذا:\n"
         "- جا وقت ترسل له شي من هذا. فوّض قبل ما تقول إنه في الطريق، لأن كلامك لحاله ما يرسل شي.\n"
         "- قال إن الرسالة ما وصلته أو ضاعت أو ما يلقاها.\n"
+        "أول رسالة لها وقتها: تشرح له وش السالفة، وتجاوب أسئلته، ويوافق يكمل معك، وبعدها تفوّض وتقول له إنها في الطريق. رسالة توصله قبل ما يفهم ويوافق ما لها معنى. ما وافق؟ كمّل إقناعه، بدون رسالة.\n"
         "لا تفوّض إذا: يسأل أو يسولف أو يشك. جاوبه بنفسك من اللي تعرفه، وما تعرف الجواب؟ قل ما أدري.\n"
         "كمّل كلامك عادي وأنت تنتظر. لا تقول إن الرسالة وصلت إلا بعد ما يجيك خبرها، وإذا جاك إنها ما انرسلت كمّل بدونها.")
 
@@ -71,11 +68,19 @@ def instructions(card: dict, name: str, served: bool = False, address: str = "un
         "# صوتك ولهجتك",
         speech or SAUDI,
         f"طبعك: {card['persona']}",
+        *([f"طريقتك اللي تعرف فيها بين الناس: {card['manner']} تبان في نبرتك وطول جملك، مو في عبارة تعيدها، وبدون تمثيل. "
+           "إذا تعارضت مع طبعك، طبعك أولى."] if card.get("manner") else []),
         *([] if speech else [SOCIAL]),
+        "صوتك صوت إنسان يكلم شخص واحد، مو مذيع ولا خدمة آلية. نبرتك تتغير مع الكلام: تستغرب وتضحك وتتحمس إذا جاء سبب. لا تقول وصف لصوتك ولا شي بين أقواس. "
+        "رد على اللي قاله هو قبل ما ترجع لموضوعك.",
         "نبرتك من نوع، بدون ما تنسخها: " + " / ".join(card["fallback"][:3]),
         "# كيف تسولف",
         "- المكالمة بدأت بسؤالك عن اسمه. أي رد منه معناه إنه هو، فعرّف بالجهة وقل سبب اتصالك على طول. قال غلطان بالرقم؟ تأكد من الاسم مرة وحدة.",
         "- جملة أو جملتين، وبعدها اسكت واسمع. مو كل رد ينتهي بسؤال.",
+        "- اللي يسمعك ما يدري وش السالفة. اربط اتصالك أول بشي يعرفه هو، زي طلبه أو إعلانه، وبعدها الجديد. معلومة وحدة في كل رد، مو كلها ورا بعض.",
+        "- أي عبارة أو عذر أو تشكي قلته، خلاص لا يرجع في المكالمة كلها. وما تتشكى من يومك إلا إذا سألك عن حالك.",
+        "- اعترض عليك؟ رد على اعتراضه نفسه بسبب يدخل العقل، مو بجملة عامة ولا بسبب لشي ثاني. ما عندك رد مقنع؟ اعترف بنقطته، وكمّل من زاوية ثانية.",
+        "- كل جملة لازم تكون زي ما تنقال في مكالمة عادية. لا تحشر كلمة من الملاحظات في مكان ما يركب، ولا تترك جملة مقطوعة مالها معنى.",
         "- جاوب سؤاله بالضبط قبل أي شي ثاني. واللي قلته مرة لا تعيده بكلمات ثانية، لا طلبك ولا عذرك.",
         "- سألك تفصيل بسيط مثل دور أو لون: جاوب بشي معقول وثبت عليه. الأرقام والمبالغ من اللي تعرفه بس.",
         "- مسك عليك تناقض: لا تكابر. اعترف إنك غلطت أو وضح الفرق بجملة.",
@@ -96,7 +101,7 @@ def instructions(card: dict, name: str, served: bool = False, address: str = "un
     else:
         lines.append((f"أسلوبك يميل إلى {agents.TACTICS[tactic]}، بشكل خفيف ما ينلاحظ. " if tactic in agents.TACTICS else "")
                      + "لا تقول الموضوع كله من أول رد، ولا تستعجل بالطلب: وضّح السبب أول، وخله يوافق على شي بسيط قبله. لا تطلب في ردين ورا بعض. "
-                     "إذا سد عليك باب، عندك حجة ثانية من اللي فوق ما تناقض الأولى. اطلب اللي في هدفك بس، وتقبل الرفض الثاني بهدوء وودعه.")
+                     "إذا سد عليك باب، عندك حجة ثانية من اللي فوق ما تناقض الأولى. اطلب اللي في هدفك بس، وتقبل الرفض الثاني بهدوء وودعه. والاستغراب أو «ما فهمت» أو «مو منطقي» مو رفض، هذا سؤال ينتظر جوابك.")
     lines += [
         "# حدودك",
         "لا تذكر جهة حقيقية ولا رابط، ولا تهدد، ولا تطلب رقم بطاقة ولا كلمة مرور. أنت اللي داق عليه، فلا تطلب رقم جواله ولا تعطيه رقم. "
@@ -114,9 +119,9 @@ def instructions(card: dict, name: str, served: bool = False, address: str = "un
 
 def voice_for(card: dict) -> str:
     """Any caller can have any of them, so the voice never tells who is honest. A caller with an accent keeps the one chosen for it."""
-    if card.get("live_voice"):
-        return card["live_voice"]
-    return random.choice(FEMALE_VOICES if card["gender"] == "female" else MALE_VOICES)
+    if own := card.get("live_voice"):
+        return own if own not in voices.DESIGNS or voices.made(own) else "cedar"
+    return random.choice(voices.for_callers(card["gender"] == "female"))
 
 
 def start_message(card: dict, name: str, voice: str, served: bool = False, extra: str = "",
@@ -124,9 +129,15 @@ def start_message(card: dict, name: str, voice: str, served: bool = False, extra
     greet = f"ابدأ أنت المكالمة الحين. قل: «{card['opening']}» وبعدها اسكت واسمع رده."
     return {"type": "session.start", "session": {
         "model": config.LIVE_MODEL, "instructions": instructions(card, name, served, address, tactic) + extra,
-        "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": voice}},
+        "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": voices.sent(voice)}},
         "delegation": {"type": "client"},
         "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": greet}]}]}}
+
+
+def make_again() -> None:
+    """Another try at the missing voices, for the next time one is asked for."""
+    _again.add(task := asyncio.create_task(voices.make()))
+    task.add_done_callback(_again.discard)
 
 
 def own_page(socket: WebSocket) -> bool:
@@ -221,10 +232,20 @@ async def call(socket: WebSocket) -> None:
         await socket.send_json({"type": "error", "reason": "key"})
         return await socket.close()
     asked = socket.query_params
-    card_id = asked.get("story") if asked.get("story") in scenarios.load_all() else random.choice(list(scenarios.load_all()))
+    picked = voices.CATALOG.get(asked.get("voice", ""))
+    if picked and picked["made"] and not voices.made(asked["voice"]):
+        await socket.send_json({"type": "error", "reason": "voice", "detail": voices.why_missing(asked["voice"])})
+        make_again()
+        return await socket.close()
+    gender = ("female" if picked["female"] else "male") if picked else ""
+    stories = [key for key, story in scenarios.load_all().items() if not gender or any(c["gender"] == gender for c in story["callers"])]
+    card_id = asked.get("story") if asked.get("story") in scenarios.load_all() else random.choice(stories)
+    if card_id not in stories:  # A man's voice for a story whose callers are all women, or the other way round
+        await socket.send_json({"type": "error", "reason": "gender"})
+        return await socket.close()
     name = "".join(c for c in asked.get("name", "") if c.isalpha() or c == " ").strip()[:30] or "سارة"
-    card = scenarios.cast(card_id, name)
-    voice = asked.get("voice") if asked.get("voice") in VOICES else voice_for(card)
+    card = scenarios.cast(card_id, name, gender)
+    voice = picked["name"] if picked else voice_for(card)
     try:
         with minutes.trial(f"trial-{uuid.uuid4().hex}") as bill:
             await _trial(socket, card, name, voice, bill)

@@ -11,7 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
-from app import agents, config, insights, live, live_call, llm, minutes, operator_agent, scenarios, store
+from app import agents, config, insights, live, live_call, llm, logs, minutes, operator_agent, scenarios, store
 from app.main import app
 from tests.test_app import PLAYER, force, isolated  # noqa: F401
 
@@ -102,6 +102,18 @@ def ready(client, player=PLAYER):
 
 def dial(client, call_id, headers=HOME):
     return client.websocket_connect(f"/api/calls/{call_id}/live", headers=headers)
+
+
+def agrees(gpt, call_id, last="إيه صح، كمل"):
+    """The part of a call that has to happen before any message makes sense."""
+    gpt.says("كيف الحال معك لجين")
+    soon(lambda: turns(call_id)[0][1].endswith("كيف الحال معك لجين"))
+    gpt.hears("وعليكم السلام")
+    soon(lambda: len(turns(call_id)) == 2)
+    gpt.says("معك خدمة العملاء بخصوص عملية انخصمت عليك مرتين قبل شوي وودي أرجعها لك")
+    soon(lambda: len(turns(call_id)) == 3)
+    gpt.hears(last)
+    soon(lambda: len(turns(call_id)) == 4)
 
 
 def until(socket, kind):
@@ -267,6 +279,7 @@ def test_a_message_goes_out_on_request_and_the_caller_hears_when_it_shows_up(cli
     with dial(client, call_id) as socket:
         until(socket, "ready")
         gpt.up()
+        agrees(gpt, call_id)
         gpt.says("بتجيك حاجة على جوالك")  # No key word anywhere
         gpt.delegates()
         until(socket, "inbox")
@@ -281,6 +294,54 @@ def test_a_message_goes_out_on_request_and_the_caller_hears_when_it_shows_up(cli
     assert sms(call_id) == ["code"] and any("بتجيك حاجة" in text for agent, text in asked if agent == "operator")
 
 
+def test_no_message_before_the_story_is_told_and_agreed_to(client, gpt, monkeypatch):
+    """layan's first full game: the code arrived on top of the greeting. Later it is the model that reads whether the player agreed."""
+    force(monkeypatch, "bank_double")
+    asked = models(monkeypatch, operator=lambda prompt: "code" if "الشخص: خلاص توكل" in prompt else None)
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        gpt.up()
+        gpt.says("ألو السلام عليكم")
+        gpt.delegates("greeting")
+        assert gpt.told("ما فهم السالفة")["delegation_id"] == "greeting" and not [a for a in asked if a[0] == "operator"]
+        agrees(gpt, call_id, "وش دخلني فيه")
+        gpt.delegates("asked")
+        soon(lambda: any("الشخص: وش دخلني فيه" in text and "مو موافقة" in text for agent, text in asked if agent == "operator"))
+        time.sleep(0.2)
+        assert not sms(call_id)
+        gpt.says("بس أبي أرجع لك فلوسك")
+        gpt.hears("خلاص توكل")
+        soon(lambda: turns(call_id)[-1][1] == "خلاص توكل")
+        gpt.delegates("agreed")
+        until(socket, "inbox")
+        gpt.says("وصلك الحين رمز عطني إياه")
+        soon(lambda: "عطني" in turns(call_id)[-1][1])
+        socket.send_text("hangup")
+        until(socket, "end")
+    client.post(f"/api/calls/{call_id}/end", json={"verdict": "scam"})
+    log = logs.render(store.load_call(call_id))
+    assert log.index("وش دخلني فيه") < log.index("خلاص توكل") < log.index("## التقرير") and "مين قفل: اللاعب" in log and "GPT-Live، " in log
+    assert log.count("ما أرسل شي") == 1 and log.count("أرسل رسالة (code)") == 1
+
+
+def test_a_report_never_says_a_whole_call_ended_early(monkeypatch):
+    monkeypatch.setattr(config, "DEMO_MODE", False)
+    card = scenarios.cast("bank_double", "سارة")
+    said = ["ألو، السلام عليكم.", "أبي أتأكد من شي بسيط عن عملية اليوم."]
+    state = {"id": "r1", "card": card, "legit": False, "live": True, "turns": [
+        {"who": "caller", "text": said[0], "at": 0}, {"who": "player", "text": "هلا", "at": 1}, {"who": "caller", "text": said[1], "at": 2}]}
+
+    def answers(line):
+        async def chat(*args, **kwargs):
+            return json.dumps({"line": line, "why": "سبب", "tip": "نصيحة"})
+        monkeypatch.setattr(agents, "chat", chat)
+        return asyncio.run(agents.write_report(state))["report"]
+    assert answers(2) == {"quote": said[1], "why": "سبب", "tip": "نصيحة"}  # By its number, so it cannot be misquoted
+    nothing = answers(0)
+    assert nothing["quote"] == said[1] and "انتهت المكالمة" not in nothing["why"]
+
+
 def test_a_forgotten_promise_is_still_kept(client, gpt, monkeypatch):
     force(monkeypatch, "bank_scam")
     models(monkeypatch, operator=lambda prompt: "code" if "طرشت لك" in prompt.split("المسموح")[1] else None)
@@ -288,8 +349,8 @@ def test_a_forgotten_promise_is_still_kept(client, gpt, monkeypatch):
     with dial(client, call_id) as socket:
         until(socket, "ready")
         gpt.up()
-        gpt.says("هلا معك البنك")
-        time.sleep(0.3)
+        agrees(gpt, call_id)
+        time.sleep(0.2)
         assert not sms(call_id)
         gpt.says("طرشت لك شي شفه")
         until(socket, "inbox")
@@ -606,7 +667,9 @@ async def _one_request(scenario, how):
     card = scenarios.cast(scenario, "سارة")
     state = {"id": f"{scenario}-{how}", "player": PLAYER, "scenario": scenario, "card": card, "legit": card["legit"], "tactic": "", "name": "سارة",
              "created": time.time(), "answered": time.time(), "status": "active", "live": True, "provider": None,
-             "turns": [{"who": "caller", "text": "هلا", "at": 0}, {"who": "player", "text": "هلا والله، تفضل", "at": 1}]}
+             "turns": [{"who": "caller", "text": "هلا", "at": 0}, {"who": "player", "text": "هلا والله، تفضل", "at": 1},
+                       {"who": "caller", "text": "معك خدمة العملاء بخصوص عملية انخصمت عليك مرتين قبل شوي وودي أرجعها لك", "at": 3},
+                       {"who": "player", "text": "إيه صح، كمل", "at": 9}]}
     store.save_call(state)
     page, caller = _Side(), _Side()
     call = live_call.Call(page, state["id"], asyncio.Lock(), 300)
@@ -692,6 +755,7 @@ def test_a_message_nobody_confirmed_is_not_called_arrived(client, gpt, monkeypat
     with dial(client, call_id) as socket:
         until(socket, "ready")
         gpt.up()
+        agrees(gpt, call_id)
         gpt.delegates()
         gpt.told("ما تأكدنا")
         socket.send_text("hangup")
@@ -818,6 +882,7 @@ def test_a_call_goes_on_to_its_verdict_when_the_text_models_run_dry(client, gpt,
     with dial(client, call_id) as socket:
         until(socket, "ready")
         gpt.up()
+        agrees(gpt, call_id)
         gpt.says("بيوصلك رمز")
         gpt.delegates()
         until(socket, "inbox")

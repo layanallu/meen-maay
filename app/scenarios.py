@@ -26,6 +26,20 @@ TWISTS = [
     "توك ماسك الشغل من فترة قصيرة، وتتأكد من كلامك مرة.",
 ]
 
+# How a live caller talks, apart from his role. Honest callers and scammers draw from the same list, so it gives nothing away.
+MANNERS = [
+    "سريع، جملك قصيرة وورا بعض، وتدخل في الموضوع على طول.",
+    "رايق وبطيء، تاخذ وقتك قبل المهم، وما يستفزك شي.",
+    "ضحوك، تلقط الطرفة في كلامه وتضحك لها، وتضحك على نفسك إذا غلطت.",
+    "قليل كلام، نص جملة تكفيك، وما تجامل. بس تلين إذا كان لطيف معك.",
+    "سوالفي وحميم، تعلق على اللي قاله قبل ما ترد عليه، كأنك تعرفه من زمان.",
+    "دقيق ومنظم، تمشي خطوة خطوة، وتتأكد إنه فهم قبل اللي بعدها.",
+    "عفوي، تغيّر الجملة في نصها إذا لقيت كلمة أوضح، وتفكر بصوت مسموع.",
+    "واثق، تقول الجملة وتسكت وتخليه هو يتكلم، وما تبرر إلا إذا سألك.",
+    "فضولي، تستغرب من أي شي غريب يقوله وتسأل عنه سؤال، وبعدها ترجع لموضوعك.",
+    "دافي، تحس بالشخص إذا توتر، وتطمنه بكلمة قبل ما تكمل.",
+]
+
 
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 
@@ -90,10 +104,10 @@ def code_in(card: dict, text: str) -> str:
     return text[len(before):len(text) - len(after)]
 
 
-def cast(card_id: str, player_name: str) -> dict:
+def cast(card_id: str, player_name: str, gender: str = "") -> dict:
     """Pick the caller, personality, opening and details, so repeats still feel new."""
     card = load_all()[card_id]
-    caller = random.choice(card["callers"])
+    caller = random.choice([c for c in card["callers"] if not gender or c["gender"] == gender] or card["callers"])
     slots = {**_pick(card["topic"]), **coming_workdays(), "name": player_name}
     ids = round_data.numbers()
     slots.update(ids)
@@ -113,6 +127,7 @@ def cast(card_id: str, player_name: str) -> dict:
         "caller": caller["name"], "gender": caller["gender"],
         "persona": random.choice(card["persona"]),
         "twist": random.choice(TWISTS),
+        "manner": "" if caller.get("speech") else random.choice(MANNERS),
         "opening": _fill(random.choice(caller.get("openings") or OPENINGS), slots),
         "speech": caller.get("speech", ""), "live_voice": caller.get("live_voice", ""),
         "code": slots.get("code"), "bill": slots.get("bill"),

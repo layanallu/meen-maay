@@ -961,6 +961,8 @@ async function watchInbox(current) {
       if (current.active && turn > current.spoken) break;
       // A network takes a moment, and never the same moment twice.
       if (current.active) await wait(1800 + Math.random() * 2600);
+      // Live, the sentence that announces it is heard to its end first
+      for (let waited = 0; current.active && waited < 6000 && current.line?.speaking(); waited += 200) await wait(200);
       if (current !== call) return;
       current.received += 1;
       const added = phone.add({ app: from, icon: "msg", text, open: "messages", update });

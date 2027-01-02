@@ -42,7 +42,8 @@ SCAM_SHARE = float(os.getenv("SCAM_SHARE", "0.65"))  # How often the caller is a
 HEDGE_AFTER = float(os.getenv("HEDGE_AFTER", "1.8"))
 
 # Demo mode runs scripted lines so the UI works without a key or cost.
-DEMO_MODE = os.getenv("DEMO_MODE", "").lower() in {"1", "true", "yes"} or not LLM_CHAIN
+DEMO_ASKED = os.getenv("DEMO_MODE", "").lower() in {"1", "true", "yes"}
+DEMO_MODE = DEMO_ASKED or not LLM_CHAIN  # The trial page needs no text model, so an OpenAI key alone ends up here
 
 DB_PATH = Path(os.getenv("DB_PATH", ROOT / "data" / "calls.db"))
 LOGS_DIR = Path(os.getenv("LOGS_DIR", ROOT / "logs"))
@@ -67,6 +68,7 @@ KEEP_DAYS = int(os.getenv("KEEP_DAYS", "0"))
 # The live call, where the caller hears and talks at the same time. OpenAI bills it by the second.
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 LIVE_MODEL = os.getenv("LIVE_MODEL", "gpt-live-1.2").strip()
+VOICES_URL = os.getenv("VOICES_URL", "https://api.openai.com/v1/audio/voices").strip()
 LIVE_URL = os.getenv("LIVE_URL", "wss://api.openai.com/v1/live/sessions").strip()
 # 1 gives players live calls. 0 keeps the earlier way: speech to text, a text model, then a voice.
 LIVE_CALLS = os.getenv("LIVE_CALLS", "0").strip() == "1"
