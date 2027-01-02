@@ -621,7 +621,8 @@ function talkLive(current) {
   let said = "";
   const line = new LiveLine({
     onReady: () => {
-      if (current.muted) line.tell("mic:off");
+      current.writes = !micAllowed;
+      if (current.writes) line.tell("mic:off");
       setStatus("");
     },
     onWords: (speaker, text) => {
@@ -779,12 +780,12 @@ function paintMic() {
 }
 
 // The caller hears nothing at all while the microphone is off, and asks about it once, as anyone would.
-// Closing it shows the writing field without opening the keyboard, so there is always a way to answer.
+// This is a phone call, so closing it only mutes. Writing is for a microphone that the browser refused, or a voice that ran out.
 function closeMic(current) {
   current.muted = true;
   current.listener.mute(true);
-  current.line?.tell("mic:off");
-  setTyping(true, false);
+  current.listener.stop();
+  paintMic();
   listening(false);
   if (!current.busy) setStatus("");
   clearTimeout(current.muteTimer);
@@ -809,13 +810,13 @@ async function openTheMic(current) {
   }
   if (!current.active) return;
   micAllowed = true;
-  choose("voice");
   clearTimeout(current.muteTimer);
   current.muted = false;
   current.deadMic = false;
   current.listener.mute(false);
-  current.line?.tell("mic:on");
-  setTyping(Boolean($("type-input").value.trim()) && current.live, false);
+  if (current.writes) current.line?.tell("mic:on");
+  current.writes = false;
+  setTyping(false);
   setStatus("");
   if (current.live) listening(true);
   else listen(current);
@@ -843,15 +844,6 @@ function explainMic(error, retry) {
     $("mic-help").hidden = true;
     if (call?.active) setTyping(true);
   };
-}
-
-// How the player answers, asked before the first call and kept for the next ones.
-let answerBy = memory.get("reply") === "write" ? "write" : "voice";
-function choose(way) {
-  answerBy = way;
-  memory.set("reply", way);
-  all("[data-reply]").forEach((b) => toggle(b, b.dataset.reply === way));
-  $("mic-open").hidden = way === "write";
 }
 
 async function handleSilence() {
@@ -1011,7 +1003,6 @@ function setTyping(on, focus = true) {
   if (call) call.typing = on;
   $("type-form").hidden = !on;
   $("captions").hidden = !on && heard();
-  toggle($("type"), on);
   if (call) paintMic();
   if (on && focus && !phone.view) $("type-input").focus();
 }
@@ -1179,10 +1170,6 @@ function begin() {
   goFullscreen();
   unlock();
   sound.prime();
-  if (answerBy === "write") {
-    micAllowed = false; // The browser is not even asked. The microphone button in the call does that
-    return waitForCall();
-  }
   askForMic().then((allowed) => {
     micAllowed = allowed;
     if (!allowed) toast("ما فيه مشكلة، رد بالكتابة. غيرت رأيك؟ اضغط زر المايك وسط المكالمة.");
@@ -1233,11 +1220,6 @@ function endMicCheck() {
 }
 
 chooseMic(memory.get("mic") || "");
-choose(answerBy);
-all("[data-reply]").forEach((b) => b.addEventListener("click", () => {
-  endMicCheck();
-  choose(b.dataset.reply);
-}));
 $("mic-open").addEventListener("click", () => {
   if (!$("mic-check").hidden) return endMicCheck();
   withConsent(() => {
@@ -1274,12 +1256,6 @@ $("type-input").addEventListener("input", () => {
   if (!call?.line || Date.now() - typed < 2000) return;
   typed = Date.now();
   call.line.tell("typing"); // So the caller does not take slow writing for silence
-});
-$("type").addEventListener("click", () => {
-  setTyping(!call.typing || !canListen());
-  call.listener.stop();
-  listening(false);
-  listen(call);
 });
 $("apps").addEventListener("click", () => phone.home());
 $("keypad").addEventListener("click", () => showPad($("pad").hidden));
@@ -1358,7 +1334,7 @@ const providers = health.providers || [];
 $("provider-row").hidden = providers.length < 2;
 $("provider").replaceChildren(...providers.map((p) => new Option(`${p.label} · ${p.model}`, p.name)));
 const notes = [];
-if (IN_APP) notes.push("أنت داخل متصفح تطبيق. إذا ما اشتغل المايك، افتح الرابط في Safari أو Chrome، أو رد بالكتابة.");
+if (IN_APP) notes.push("أنت داخل متصفح تطبيق. إذا ما اشتغل المايك، افتح الرابط في Safari أو Chrome.");
 if (!canListen()) notes.push("للصوت افتحها من Chrome أو Edge.");
 if (dev) notes.push(hasVoice() ? `الصوت: ${voiceName()}.` : "ما فيه صوت عربي. حط GROQ_API_KEY أو افتحها من Edge.");
 if (dev && health.demo) notes.push("وضع تجريبي بنصوص جاهزة.");
