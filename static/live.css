@@ -12,3 +12,14 @@
 #copy { margin-bottom: 18px; }
 #words p { margin-bottom: 8px; }
 #words .player { color: #6a6377; }
+.bar { display: flex; align-items: start; flex-wrap: wrap; gap: 10px; margin: 22px 0 8px; position: sticky; top: 10px; }
+.voice { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #d8d2c6; }
+.voice span { overflow-wrap: anywhere; line-height: 1.4; }
+.voice small { display: block; color: #6a6377; }
+.voice button { min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid #8d8698; color: #2a2535; }
+.voice .listen { background: #2a2535; color: #fff; }
+.voice.on { background: #fff; }
+.voice.out span { opacity: 0.55; text-decoration: line-through; }
+.voice [data-choice="keep"][aria-pressed="true"] { background: #1d7f45; border-color: #1d7f45; color: #fff; }
+.voice [data-choice="out"][aria-pressed="true"] { background: #c22f38; border-color: #c22f38; color: #fff; }
+#state:empty { min-height: 1.9em; }

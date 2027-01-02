@@ -104,10 +104,10 @@ def code_in(card: dict, text: str) -> str:
     return text[len(before):len(text) - len(after)]
 
 
-def cast(card_id: str, player_name: str) -> dict:
+def cast(card_id: str, player_name: str, gender: str = "") -> dict:
     """Pick the caller, personality, opening and details, so repeats still feel new."""
     card = load_all()[card_id]
-    caller = random.choice(card["callers"])
+    caller = random.choice([c for c in card["callers"] if not gender or c["gender"] == gender] or card["callers"])
     slots = {**_pick(card["topic"]), **coming_workdays(), "name": player_name}
     ids = round_data.numbers()
     slots.update(ids)

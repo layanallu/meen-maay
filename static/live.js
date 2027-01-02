@@ -8,6 +8,7 @@ const WHY = {
   credit: "رصيد OpenAI خلص أو ما انشحن للحين.",
   model: "حسابك في OpenAI ما يقدر يستخدم هذا النموذج.",
   voice: "هذا الصوت للحين ما جهز. انتظر دقيقة وجرب مرة ثانية.",
+  gender: "هذي القصة ما فيها متصل يناسب هذا الصوت، ولد أو بنت. غيّر القصة أو الصوت.",
   limit: "وصلت حد OpenAI. جرب بعد دقيقة.",
   policy: "OpenAI وقف الكلام لأنه شافه مخالف. علمني أي قصة كانت.",
   down: "انقطع الاتصال مع OpenAI.",
@@ -112,3 +113,12 @@ $("copy").addEventListener("click", async () => {
   $("copy").textContent = "انتسخ، الصقه في المحادثة";
   setTimeout(() => { $("copy").textContent = "انسخ السجل"; }, 3000);
 });
+
+fetch("/api/voices").then((response) => response.json()).then(({ voices }) => {
+  const groups = { "أصوات صنعناها": (v) => v.made, "رجال": (v) => !v.made && !v.female, "نساء": (v) => !v.made && v.female };
+  for (const [label, fits] of Object.entries(groups)) {
+    const group = Object.assign(document.createElement("optgroup"), { label });
+    group.append(...voices.filter(fits).map((v) => new Option(v.made ? v.label : `${v.name}، ${v.label}`, v.name)));
+    $("voice").append(group);
+  }
+}).catch(() => {});

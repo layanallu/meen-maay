@@ -42,7 +42,27 @@ DESIGNS = {
                 "يا هلا، حياك الله. على مهلك، ما احنا مستعجلين. أنا رجال كبير وأحب الأمور تمشي بهدوء. إيه، زين. أجل خلنا نتفاهم على الشي هذا."),
     "saudi-3": (SAUDI.format(who="woman in her thirties", how="Warm, expressive and a little amused, with lively intonation and clear emphasis."),
                 "هلا هلا، كيف الحال؟ لا لحظة، خلني أشوف. إيه لقيتها. والله معليش على الإزعاج، بس الموضوع ما ياخذ دقيقة. أما عاد! طيب، وش تبيني أسوي؟"),
+    "saudi-4": (SAUDI.format(who="man in his thirties", how="Confident, warm and medium-low, relaxed rhythm, sounds like a friendly man you already know."),
+                "هلا والله، كيف الحال؟ عساك طيب. شف، أنا داق عليك بخصوص الموضوع اللي تكلمنا فيه قبل يومين، وقلت أخلصه معك الحين بدل ما نأجله. لا لا، ما عليك، السالفة بسيطة وما تاخذ دقيقتين. إيه بالضبط، كذا عليك نور. طيب، خلني أقرأ لك اللي عندي، وإذا فيه شي مو واضح وقفني وقل لي. الجو اليوم حار والدائري زحمة، فقلت أجلس في السيارة وأكلمك براحتي. وش رايك، يناسبك العصر ولا المغرب أحسن لك؟"),
+    "saudi-5": (SAUDI.format(who="man in his forties", how="Dry, slightly hoarse and matter of fact, short falling sentences, a busy man who has things to do."),
+                "هلا والله، كيف الحال؟ عساك طيب. شف، أنا داق عليك بخصوص الموضوع اللي تكلمنا فيه قبل يومين، وقلت أخلصه معك الحين بدل ما نأجله. لا لا، ما عليك، السالفة بسيطة وما تاخذ دقيقتين. إيه بالضبط، كذا عليك نور. طيب، خلني أقرأ لك اللي عندي، وإذا فيه شي مو واضح وقفني وقل لي. الجو اليوم حار والدائري زحمة، فقلت أجلس في السيارة وأكلمك براحتي. وش رايك، يناسبك العصر ولا المغرب أحسن لك؟"),
+    "saudi-6": (SAUDI.format(who="woman in her twenties", how="Clear, light and quick, friendly and confident, with natural laughter close to the surface."),
+                "هلا هلا، كيفك؟ عساك بخير. والله كنت بدق عليك الصبح بس انشغلت، وقلت ما يصير أنسى. شوف، الموضوع بسيط مرة، بس أبغاك تركز معي دقيقة وحدة. لا والله؟ أما عاد! طيب الحمدلله إنها جت على كذا. إيه، هذا اللي أقصده بالضبط. خلني أشيك لك الحين، ثانية بس. لقيتها، كل شي تمام. وإذا ما يناسبك اليوم، عادي نخليها بكرة العصر، أنا موجودة لين الساعة خمس. وش قلت؟"),
+    "saudi-7": (SAUDI.format(who="woman in her forties", how="Lower, calm and capable, polite but firm, measured pace."),
+                "هلا هلا، كيفك؟ عساك بخير. والله كنت بدق عليك الصبح بس انشغلت، وقلت ما يصير أنسى. شوف، الموضوع بسيط مرة، بس أبغاك تركز معي دقيقة وحدة. لا والله؟ أما عاد! طيب الحمدلله إنها جت على كذا. إيه، هذا اللي أقصده بالضبط. خلني أشيك لك الحين، ثانية بس. لقيتها، كل شي تمام. وإذا ما يناسبك اليوم، عادي نخليها بكرة العصر، أنا موجودة لين الساعة خمس. وش قلت؟"),
 }
+# Everything that can be listened to, with where its sound comes from: name, a woman's voice, words for the page.
+# OpenAI has no built-in Saudi voice. Its two Arabic ones, nader and yomna, are Egyptian, so they are left out.
+MADE = [("saudi-1", False, "سعودي شاب مرح"), ("saudi-4", False, "سعودي ثلاثيني واثق"), ("saudi-5", False, "سعودي أربعيني جاف"),
+        ("saudi-2", False, "سعودي كبير رزين"), ("saudi-6", True, "سعودية شابة سريعة"), ("saudi-3", True, "سعودية ثلاثينية معبّرة"),
+        ("saudi-7", True, "سعودية أربعينية هادية"), ("rafiq-2", False, "رفيق الشايب"), ("rafiq-4", False, "رفيق الشايب، لكنته أقوى")]
+BUILT_IN = [(name, sex == "f", origin) for origin, group in {
+    "عام": "cedar:m marin:f", "تركي": "orkun:m yaz:f", "أمريكي": "meridian:m gleam:f cinder:m delta:f", "بريطاني": "vesper:m halo:f",
+    "إيرلندي": "stone:m willow:f", "أسترالي": "ripple:m pearl:f quartz:f", "فلبيني": "beacon:m", "هندي": "aabha:f nira:f",
+    "إسباني": "lino:m senda:f", "مكسيكي": "destello:m luciernaga:f", "أرجنتيني": "compas:m hornero:m calandria:f",
+    "برازيلي": "tempo:m bossa:f", "فرنسي": "sillage:m brise:f", "ألماني": "flitz:m nuri:f juni:f", "صيني": "tanyang:m bailin:f",
+    "ياباني": "shida:m harema:f", "كوري": "sandeul:m noeul:f"}.items() for name, sex in (item.split(":") for item in group.split())]
+CATALOG = {name: {"name": name, "female": female, "label": label, "made": name in DESIGNS} for name, female, label in [*MADE, *BUILT_IN]}
 _made: dict[str, str] = {}
 _why: dict[str, str] = {}  # Why a voice is still missing, for the trial page
 _making = asyncio.Lock()
@@ -77,16 +97,16 @@ async def _ask(client: httpx.AsyncClient, name: str) -> bool:
             _made[name] = str(answer.json()["id"])
         except httpx.HTTPStatusError as exc:
             _why[name] = f"{exc.response.status_code} {exc.response.text[:300]}"
-            log.warning("voices: %s was not made, %s", name, _why[name])
             if exc.response.status_code in {401, 403, 404, 429}:
+                log.warning("voices: %s was not made, %s", name, _why[name])
                 return False
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             _why[name] = type(exc).__name__
-            log.warning("voices: %s was not made, %s", name, _why[name])
         else:
             store.save_settings({_key(name): _made[name]})
             _why.pop(name, None)
             return True
+    log.warning("voices: %s was not made, %s", name, _why[name])
     return True
 
 

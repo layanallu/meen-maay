@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from . import (agents, config, faults, graph, guards, insights, limits, live, live_call, llm, logs, metrics, minutes, phone,
+from . import (agents, audition, config, faults, graph, guards, insights, limits, live, live_call, llm, logs, metrics, minutes, phone,
                store, voice, voices)
 
 
@@ -586,6 +586,35 @@ def player_stats(player: str) -> dict:
     done = [c for c in store.history(player, 200) if c["status"] == "done"]
     right = sum(c["outcome"] in {"caught", "trusted_right"} for c in done)
     return {"calls": len(done), "right": right}
+
+
+@app.get("/api/voices")
+def voice_list(request: Request) -> dict:
+    """What the host can choose from, on this machine only."""
+    if not limits.is_local(request):
+        raise HTTPException(403, "local only")
+    return {"voices": [item | {"ready": not item["made"] or voices.made(item["name"])} for item in voices.CATALOG.values()]}
+
+
+@app.get("/api/voices/{name}")
+async def voice_sample(name: str, request: Request) -> Response:
+    """One sentence in this voice. The first time costs a few seconds of a call."""
+    # Another website open in the browser must not spend the credit
+    if not limits.is_local(request) or request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        raise HTTPException(403, "local only")
+    if name not in voices.CATALOG:
+        raise HTTPException(404, "ما فيه صوت بهذا الاسم")
+    if not config.OPENAI_API_KEY:
+        raise HTTPException(503, "key")
+    if voices.CATALOG[name]["made"] and not voices.made(name):
+        live.make_again()
+        raise HTTPException(503, "voice")
+    try:
+        return Response(await audition.sample(name), media_type="audio/wav")
+    except minutes.Full as exc:
+        raise HTTPException(503, "credit") from exc
+    except audition.Failed as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 app.add_api_websocket_route("/api/live", live.call)

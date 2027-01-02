@@ -25,8 +25,6 @@ RATE = 24000
 # The Arabic pair, nader and yomna, is left out: both sound Egyptian. These speak Saudi as they are told to.
 MALE_VOICES = ["cedar", "meridian", "stone"]
 FEMALE_VOICES = ["marin", "gleam", "willow"]
-VOICES = [*MALE_VOICES, *FEMALE_VOICES, "vesper", "cinder", "beacon", "ripple", "lino", "tanyang", "orkun",
-          "halo", "delta", "aabha", "nira", "senda", "bailin", "yaz"]  # What the trial page offers
 CODE_RE = re.compile(r"(رمز|كود)")
 MAX_CHUNK = 32_000  # Bytes. A normal one is 1,920, which is 40 ms
 log = logging.getLogger("uvicorn.error")
@@ -138,6 +136,12 @@ def start_message(card: dict, name: str, voice: str, served: bool = False, extra
         "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": greet}]}]}}
 
 
+def make_again() -> None:
+    """Another try at the missing voices, for the next time one is asked for."""
+    _again.add(task := asyncio.create_task(voices.make()))
+    task.add_done_callback(_again.discard)
+
+
 def own_page(socket: WebSocket) -> bool:
     """Only from this server's own page. Another website open in the browser must not spend the credit."""
     origin = urlsplit(socket.headers.get("origin", "")).netloc
@@ -230,15 +234,20 @@ async def call(socket: WebSocket) -> None:
         await socket.send_json({"type": "error", "reason": "key"})
         return await socket.close()
     asked = socket.query_params
-    if asked.get("voice") in voices.DESIGNS and not voices.made(asked["voice"]):
+    picked = voices.CATALOG.get(asked.get("voice", ""))
+    if picked and picked["made"] and not voices.made(asked["voice"]):
         await socket.send_json({"type": "error", "reason": "voice", "detail": voices.why_missing(asked["voice"])})
-        _again.add(task := asyncio.create_task(voices.make()))  # Another try, for the next call
-        task.add_done_callback(_again.discard)
+        make_again()
         return await socket.close()
-    card_id = asked.get("story") if asked.get("story") in scenarios.load_all() else random.choice(list(scenarios.load_all()))
+    gender = ("female" if picked["female"] else "male") if picked else ""
+    stories = [key for key, story in scenarios.load_all().items() if not gender or any(c["gender"] == gender for c in story["callers"])]
+    card_id = asked.get("story") if asked.get("story") in scenarios.load_all() else random.choice(stories)
+    if card_id not in stories:  # A man's voice for a story whose callers are all women, or the other way round
+        await socket.send_json({"type": "error", "reason": "gender"})
+        return await socket.close()
     name = "".join(c for c in asked.get("name", "") if c.isalpha() or c == " ").strip()[:30] or "سارة"
-    card = scenarios.cast(card_id, name)
-    voice = asked.get("voice") if asked.get("voice") in VOICES or voices.made(asked.get("voice", "")) else voice_for(card)
+    card = scenarios.cast(card_id, name, gender)
+    voice = picked["name"] if picked else voice_for(card)
     try:
         with minutes.trial(f"trial-{uuid.uuid4().hex}") as bill:
             await _trial(socket, card, name, voice, bill)
