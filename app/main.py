@@ -607,8 +607,9 @@ async def voice_sample(name: str, request: Request) -> Response:
     if not config.OPENAI_API_KEY:
         raise HTTPException(503, "key")
     if voices.CATALOG[name]["made"] and not voices.made(name):
+        why = voices.why_missing(name)
         live.make_again()
-        raise HTTPException(503, "voice")
+        raise HTTPException(503, f"voice {why}".strip())
     try:
         return Response(await audition.sample(name), media_type="audio/wav")
     except minutes.Full as exc:

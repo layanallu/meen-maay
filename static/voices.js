@@ -14,6 +14,13 @@ try {
 let voices = [];
 let turn = 0; // A new tap ends whatever was playing
 
+// The reason comes first, then what OpenAI itself said, if it said anything
+function why(voice, message) {
+  const [code, ...said] = message.split(" ");
+  if (said.length) return `${voice.label}: OpenAI ما رضي يصنع هذا الصوت. ${said.join(" ")}`;
+  return `${voice.label}: ${WHY[code] || WHY.down}`;
+}
+
 const row = (name) => document.querySelector(`[data-voice="${name}"]`);
 
 function sound(name) {
@@ -45,7 +52,7 @@ async function play(voice, mine) {
     });
     if (mine === turn) $("state").textContent = "";
   } catch (error) {
-    if (mine === turn) $("state").textContent = `${voice.label}: ${WHY[error.message] || WHY.down}`;
+    if (mine === turn) $("state").textContent = why(voice, error.message);
     if (mine === turn) await new Promise((resolve) => setTimeout(resolve, 1200));
   } finally {
     item.classList.remove("on");
