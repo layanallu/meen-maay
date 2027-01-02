@@ -19,7 +19,7 @@ export function ducker(floor = 0.004) {
 }
 
 export class LiveLine {
-  // handlers: onReady, onWords(who, text), onInbox, onLevel(level), onEnd(message), onMic(allowed), onOther(message)
+  // handlers: onReady, onWords(who, text), onInbox, onLevel(level), onEnd(message), onMic(allowed), onCut, onOther(message)
   constructor(handlers) {
     this.handlers = handlers;
     this.queue = new Set();
@@ -105,7 +105,10 @@ export class LiveLine {
     const mode = this.duck(level, this.next > now);
     this.gain.gain.setTargetAtTime(this.volume * (mode === "full" ? 1 : 0.3), now, 0.04);
     // The caller decides by himself when to stop. Anything he had already sent would still play over the player.
-    if (mode === "stop" && this.next - now > 0.5) this.clear();
+    if (mode === "stop" && this.next - now > 0.5) {
+      this.clear();
+      this.handlers.onCut?.();
+    }
   }
 
   tell(text) {

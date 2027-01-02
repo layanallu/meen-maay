@@ -12,7 +12,7 @@
 <body>
 <main class="paper">
 <h1>تجربة المكالمة الحية</h1>
-<p>تكلم عادي، وقاطع المتصل متى ما بغيت. صوتك يروح لـOpenAI وقت المكالمة، فلا تقول بيانات حقيقية.</p>
+<p>تكلم عادي، وقاطع المتصل متى ما بغيت. صوتك يروح لـOpenAI وقت المكالمة، فلا تقول بيانات حقيقية. سجل المكالمات ينحفظ في هذا المتصفح بس.</p>
 <form id="setup">
   <label>اسمك <input id="name" maxlength="30" autocomplete="given-name"></label>
   <label>الصوت
@@ -44,6 +44,7 @@
   <button id="stop" class="stop">إنهاء</button>
 </section>
 <p id="result" role="status"></p>
+<button id="copy" class="go" hidden>انسخ السجل</button>
 <div id="words" aria-live="off"></div>
 </main>
 <script type="module" src="live.js"></script>
