@@ -16,7 +16,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from . import (agents, config, faults, graph, guards, insights, limits, live, live_call, llm, logs, metrics, minutes, phone,
-               store, voice)
+               store, voice, voices)
 
 
 
@@ -38,10 +38,12 @@ async def _clean_up() -> None:
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     minutes.load_limits()
+    maker = asyncio.create_task(voices.make()) if config.OPENAI_API_KEY and not config.DEMO_MODE else None
     cleaner = asyncio.create_task(_clean_up()) if config.KEEP_DAYS > 0 else None
     yield
-    if cleaner:
-        cleaner.cancel()
+    for task in (cleaner, maker):
+        if task:
+            task.cancel()
 
 
 app = FastAPI(title="مين معي؟", lifespan=_lifespan)

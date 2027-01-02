@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import websockets
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import agents, config, limits, minutes, scenarios
+from . import agents, config, limits, minutes, scenarios, voices
 from .minutes import PER_MINUTE
 
 RATE = 24000
@@ -119,8 +119,8 @@ def instructions(card: dict, name: str, served: bool = False, address: str = "un
 
 def voice_for(card: dict) -> str:
     """Any caller can have any of them, so the voice never tells who is honest. A caller with an accent keeps the one chosen for it."""
-    if card.get("live_voice"):
-        return card["live_voice"]
+    if own := card.get("live_voice"):
+        return own if own not in voices.DESIGNS or voices.made(own) else "cedar"
     return random.choice(FEMALE_VOICES if card["gender"] == "female" else MALE_VOICES)
 
 
@@ -129,7 +129,7 @@ def start_message(card: dict, name: str, voice: str, served: bool = False, extra
     greet = f"ابدأ أنت المكالمة الحين. قل: «{card['opening']}» وبعدها اسكت واسمع رده."
     return {"type": "session.start", "session": {
         "model": config.LIVE_MODEL, "instructions": instructions(card, name, served, address, tactic) + extra,
-        "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": voice}},
+        "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": voices.sent(voice)}},
         "delegation": {"type": "client"},
         "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": greet}]}]}}
 
@@ -226,10 +226,13 @@ async def call(socket: WebSocket) -> None:
         await socket.send_json({"type": "error", "reason": "key"})
         return await socket.close()
     asked = socket.query_params
+    if asked.get("voice") in voices.DESIGNS and not voices.made(asked["voice"]):
+        await socket.send_json({"type": "error", "reason": "voice"})
+        return await socket.close()
     card_id = asked.get("story") if asked.get("story") in scenarios.load_all() else random.choice(list(scenarios.load_all()))
     name = "".join(c for c in asked.get("name", "") if c.isalpha() or c == " ").strip()[:30] or "سارة"
     card = scenarios.cast(card_id, name)
-    voice = asked.get("voice") if asked.get("voice") in VOICES else voice_for(card)
+    voice = asked.get("voice") if asked.get("voice") in VOICES or voices.made(asked.get("voice", "")) else voice_for(card)
     try:
         with minutes.trial(f"trial-{uuid.uuid4().hex}") as bill:
             await _trial(socket, card, name, voice, bill)

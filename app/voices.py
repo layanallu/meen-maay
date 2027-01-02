@@ -1,0 +1,83 @@
+"""Voices made from a description, for callers that no built-in voice fits. OpenAI makes each one once, for free.
+
+The built-in Indian voices are both women's, so the courier needs his own. Until a voice is made, or when it can not be,
+the caller uses a built-in one.
+"""
+
+import hashlib
+import logging
+
+import httpx
+
+from . import config, store
+
+log = logging.getLogger("uvicorn.error")
+
+COURIER = (
+    "An original adult South Indian man, a native Malayalam speaker from Kerala who has delivered parcels in Riyadh for years. {who} "
+    "He speaks the broken, simple Gulf Arabic of Indian workers mixed with basic English, and his strong Malayali accent is clear in both "
+    "languages from the first word: retroflex t and d, v in place of w, tapped r, quick even syllables, and the lilting rise and fall of "
+    "Malayalam. Arabic sounds he does not have are flattened: ain becomes a plain vowel, heavy h becomes a light h, kh becomes k. "
+    "Everyday phone voice, natural and sincere. Never a caricature, never a native Arab accent, never an American or British one."
+)
+COURIER_LINES = (
+    "هالو، السلام عليكم مدام. أنا رفيق، ديليفري طرد إكسبرس. أنا الهين عند مسجد، بيت وين؟ رايت ولا لفت؟ "
+    "Okay madam, no problem. أنا يجي فايف مينت، كمسة دقيقة بس. كود مو الهين مدام، كود إند الباب. "
+    "لوكيشن هزا زين، بس أنا ما يعرف باب كم. أوكي أوكي، أنا فيه برا. Thank you madam، مع السلامة."
+)
+SAUDI = (
+    "An original Saudi {who} from Riyadh. Contemporary urban Najdi Arabic: the letter qaf is often a hard g, jeem is a soft Saudi j, never "
+    "the Egyptian g, and there is no Egyptian, Levantine or formal newsreader sound at all. {how} A real person on a phone call, "
+    "not an announcer or a service line."
+)
+# name: (description, lines that guide it)
+DESIGNS = {
+    "rafiq-1": (COURIER.format(who="In his late twenties, with a light, slightly high voice, quick and eager."), COURIER_LINES),
+    "rafiq-2": (COURIER.format(who="In his forties, with a warm, medium-low, slightly rough voice, patient and friendly."), COURIER_LINES),
+    "rafiq-3": (COURIER.format(who="In his thirties, with a nasal, energetic voice, hurried because he is driving between houses."), COURIER_LINES),
+    "saudi-1": (SAUDI.format(who="man in his mid twenties", how="Bright, fast and playful, with a smile in the voice and quick changes of pitch."),
+                "هلا والله! شف، أنا توني طالع من الدوام والدنيا زحمة، بس قلت أكلمك قبل لا يروح علي. لا والله؟ هههه، عليك نور. طيب وش رايك، نخلصها الحين؟"),
+    "saudi-2": (SAUDI.format(who="man in his late fifties", how="Deep, slow and weathered, with long vowels, calm pauses and quiet authority."),
+                "يا هلا، حياك الله. على مهلك، ما احنا مستعجلين. أنا رجال كبير وأحب الأمور تمشي بهدوء. إيه، زين. أجل خلنا نتفاهم على الشي هذا."),
+    "saudi-3": (SAUDI.format(who="woman in her thirties", how="Warm, expressive and a little amused, with lively intonation and clear emphasis."),
+                "هلا هلا، كيف الحال؟ لا لحظة، خلني أشوف. إيه لقيتها. والله معليش على الإزعاج، بس الموضوع ما ياخذ دقيقة. أما عاد! طيب، وش تبيني أسوي؟"),
+}
+_made: dict[str, str] = {}
+
+
+def _key(name: str) -> str:
+    """A changed description or another OpenAI account needs a new voice."""
+    return f"voice:{name}:" + hashlib.sha256("|".join([*DESIGNS[name], config.OPENAI_API_KEY]).encode()).hexdigest()[:16]
+
+
+async def make() -> None:
+    """Make the voices that are still missing. Runs beside the server, which does not wait for it."""
+    saved = store.settings()
+    _made.update({name: saved[_key(name)] for name in DESIGNS if _key(name) in saved})
+    async with httpx.AsyncClient(timeout=60, headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"}) as client:
+        for name in DESIGNS:
+            if name in _made:
+                continue
+            description, lines = DESIGNS[name]
+            try:
+                answer = await client.post(config.VOICES_URL, json={
+                    "type": "prompt", "model": "auto", "name": f"meen-maay {name}", "prompt": description, "script_hint": lines})
+                answer.raise_for_status()
+                _made[name] = str(answer.json()["id"])
+            except httpx.HTTPStatusError as exc:
+                log.warning("voices: %s was not made, %s %s", name, exc.response.status_code, exc.response.text[:200])
+                if exc.response.status_code in {401, 403, 404, 429}:
+                    return  # The rest would be refused too. The next start tries again
+            except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+                log.warning("voices: %s was not made, %s", name, type(exc).__name__)
+            else:
+                store.save_settings({_key(name): _made[name]})
+
+
+def made(name: str) -> bool:
+    return name in _made
+
+
+def sent(name: str) -> str | dict:
+    """How a session asks for a voice."""
+    return {"id": _made[name]} if name in _made else name

@@ -67,6 +67,7 @@ KEEP_DAYS = int(os.getenv("KEEP_DAYS", "0"))
 # The live call, where the caller hears and talks at the same time. OpenAI bills it by the second.
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 LIVE_MODEL = os.getenv("LIVE_MODEL", "gpt-live-1.2").strip()
+VOICES_URL = os.getenv("VOICES_URL", "https://api.openai.com/v1/audio/voices").strip()
 LIVE_URL = os.getenv("LIVE_URL", "wss://api.openai.com/v1/live/sessions").strip()
 # 1 gives players live calls. 0 keeps the earlier way: speech to text, a text model, then a voice.
 LIVE_CALLS = os.getenv("LIVE_CALLS", "0").strip() == "1"

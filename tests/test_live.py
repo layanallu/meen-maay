@@ -1,15 +1,17 @@
 """The live call against a stand-in for OpenAI, so nothing here costs money."""
+import asyncio
 import base64
 import json
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from websockets.sync.server import serve
 
-from app import config, live, minutes, scenarios, setup
+from app import config, live, minutes, scenarios, setup, voices
 from app.main import app
 from tests.test_app import isolated  # noqa: F401
 
@@ -135,3 +137,38 @@ def test_one_command_starts_the_whole_game(monkeypatch):
     monkeypatch.setattr(setup.os, "environ", env := {})
     setup.run_game()
     assert asked and env["LIVE_CALLS"] == "1" and env["LLM_CHAIN"] == "openai" and float(env["BUDGET_USD"]) == 5
+
+
+def test_voices_are_made_once_and_used(monkeypatch, tmp_path):
+    asked = []
+
+    class Answers(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            asked.append(body)
+            known = "saudi-3" not in body["name"]
+            self.send_response(200 if known else 400)
+            self.end_headers()
+            self.wfile.write(json.dumps({"id": f"voice_{len(asked)}"} if known else {"error": "no"}).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Answers)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(config, "VOICES_URL", f"http://127.0.0.1:{server.server_port}/v1/audio/voices")
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "voices.db")
+    monkeypatch.setattr(voices, "_made", {})
+    courier = scenarios.cast("delivery_real", "سارة")
+    assert live.voice_for(courier) == "cedar"
+    asyncio.run(voices.make())
+    assert live.voice_for(courier) == "rafiq-1" and len(asked) == len(voices.DESIGNS)
+    assert all(body["type"] == "prompt" and len(body["script_hint"]) <= 2000 for body in asked)
+    start = live.start_message(courier, "سارة", "rafiq-1")
+    assert start["session"]["audio"]["output"]["voice"] == {"id": "voice_1"}
+    assert live.start_message(courier, "سارة", "cedar")["session"]["audio"]["output"]["voice"] == "cedar"
+    voices._made.clear()  # A restart reads them back, and only the one that failed is asked for again
+    asyncio.run(voices.make())
+    assert voices.made("rafiq-1") and not voices.made("saudi-3") and len(asked) == len(voices.DESIGNS) + 1
+    server.shutdown()
