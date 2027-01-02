@@ -7,7 +7,8 @@
     "backup_model": "gemini-3.5-flash-lite",
     "extra": { "reasoning_effort": "minimal" },
     "token_headroom": 300,
-    "rpm": 10
+    "rpm": 10,
+    "prices": { "gemini-3.1-flash-lite": [0.25, 0.025, 1.5], "gemini-3.5-flash-lite": [0.3, 0.03, 2.5] }
   },
   "groq": {
     "label": "Groq",
@@ -15,14 +16,16 @@
     "key_env": "GROQ_API_KEY",
     "model": "qwen/qwen3.8-27b",
     "extra": { "reasoning_effort": "none" },
-    "rpm": 10
+    "rpm": 10,
+    "prices": { "qwen/qwen3.8-27b": [0.8, 0.8, 4] }
   },
   "openrouter": {
     "label": "OpenRouter",
     "url": "https://openrouter.ai/api/v1/chat/completions",
     "key_env": "OPENROUTER_API_KEY",
     "model": "deepseek/deepseek-v4.1-flash-1214",
-    "extra": { "reasoning": { "enabled": false } }
+    "extra": { "reasoning": { "enabled": false } },
+    "prices": { "deepseek/deepseek-v4.1-flash-1214": [0.03, 0.0006, 0.12] }
   },
   "claude": {
     "label": "Claude",
@@ -30,7 +33,8 @@
     "key_env": "ANTHROPIC_API_KEY",
     "model": "claude-haiku-5-5",
     "send_temperature": false,
-    "token_headroom": 1000
+    "token_headroom": 1000,
+    "prices": { "claude-haiku-5-5": [0.1, 0.01, 0.5] }
   },
   "openai": {
     "label": "OpenAI",
@@ -39,6 +43,7 @@
     "model": "gpt-6-luna",
     "extra": { "reasoning_effort": "none" },
     "tokens_field": "max_completion_tokens",
-    "send_temperature": false
+    "send_temperature": false,
+    "prices": { "gpt-6-luna": [0.1, 0.01, 0.5] }
   }
 }

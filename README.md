@@ -291,10 +291,11 @@ Pattern matching does not catch every injection, which is why the output filter 
 
 ## Monitoring and logging
 
-- **Host page** at `http://localhost:8000/dashboard.html`: visitors, calls, live minutes, right and wrong verdicts, the survey, and the stories that fool people most. Under it, speed per agent, tokens, models, tool calls, blocked attempts and errors.
+- **Host page** at `http://localhost:8000/dashboard.html`: visitors, calls, live minutes, right and wrong verdicts, the survey, the stories that fool people most, the tokens and cost of every text model, and how often each agent reached the next one in time. Under it, speed per agent, tokens, models, tool calls, blocked attempts and errors.
 - **`logs/`**: one readable file per call, created as you play and ignored by Git.
 - **الكواليس**, on the simulated phone: the live agent map shown above. It can replay a call slowly.
-- **التوكنز**, on the simulated phone: today's tokens per agent and per model.
+- **التوكنز**, on the simulated phone: the player's own minutes left and tokens today, per agent and per model.
+- **التلميحات**, on the simulated phone: the player's place in the queue with an estimated wait, and a notice when the day's minutes are over.
 
 ### When something fails
 

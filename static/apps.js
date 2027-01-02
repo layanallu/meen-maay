@@ -1,8 +1,10 @@
 // What each everyday app does. Mixed into Phone, where "name" is the item opened inside the app.
-import { dayName, daysAhead, stamp } from "./dates.js";
+import { dayName, daysAhead, minutesLeft, stamp } from "./dates.js";
 import { icon, el, button, initial, $ } from "./kit.js";
 import { gallery } from "./memories.js";
 import { agentsApp } from "./agents.js";
+
+const rtl = (text) => Object.assign(el("b", "", text), { dir: "rtl", style: "direction: rtl" });
 
 const switchRow = (text, on, change, detail = "") => {
   const row = button(
@@ -284,11 +286,54 @@ export const apps = {
     ];
   },
 
-  // Consumption only: no keys, names or call content.
+  // What the server would say if it could: the queue, the minutes, and what to do meanwhile.
+  tips() {
+    const tip = this.tip;
+    const box = el("div", "tips");
+    const fact = (label, value) => el("div", "line", el("span", "", label), rtl(value));
+    if (tip?.kind === "queue") {
+      const ahead = tip.place - 1;
+      box.append(
+        el(
+          "div",
+          "tip-card",
+          el("small", "", "مكانك في الطابور"),
+          el("strong", "", String(tip.place)),
+          el("p", "", ahead === 1 ? "قدامك واحد" : ahead ? `قدامك ${ahead === 2 ? "اثنين" : ahead}` : "أنت اللي بعدهم"),
+        ),
+        fact("الباقي تقريبًا", minutesLeft(tip.wait)),
+        el("p", "note", "الوقت تقدير من طول المكالمات العادية. ممكن يجي دورك أسرع أو يتأخر شوي."),
+        el("h4", "", "وش تسوي لين يجي دورك؟"),
+        el("p", "", "تفرج على الجوال وافتح اللي تبي من التطبيقات، بس خلك بالصفحة. جوالك بيدق هنا أول ما يفضى خط."),
+      );
+    } else if (tip?.kind === "over") {
+      box.append(
+        el("div", "tip-card", el("strong", "", tip.back ? "خلصت مكالمات اليوم" : "خلصت كل المكالمات"), el("p", "", tip.why)),
+        ...(tip.back ? [fact("المكالمات ترجع", tip.back)] : []),
+        el("p", "", "تقدر تتفرج على الجوال وتفتح تطبيقاته عادي، بس ما راح تجيك مكالمات."),
+      );
+    } else {
+      box.append(
+        el("div", "tip-card", el("strong", "", "ما فيه انتظار"), el("p", "", "إذا انشغلت الخطوط، بيجيك هنا كم قدامك وكم باقي.")),
+      );
+    }
+    box.append(
+      el("h4", "", "تلميحات وأنت على الخط"),
+      el("p", "", "قاطعه واسأله، فهو يسمعك طول الوقت. والتطبيقات تفتحها وأنت تكلمه، وفيها اللي يأكد كلامه أو يكذبه."),
+    );
+    if (!this.handlers.preview)
+      this.handlers.usage().then((data) => {
+        if (!data?.live || !box.isConnected) return;
+        const left = Math.max(0, data.live.of - data.live.used);
+        box.append(fact("دقايقك الباقية اليوم", `${Math.floor(left * 10) / 10} من ${data.live.of}`));
+      });
+    return [box];
+  },
+
+  // This player's own consumption only: no keys, names or call content.
   tokens() {
     const box = el("div", "tokens", el("p", "note", "لحظة..."));
     const people = {
-      voice: "السمع",
       caller: "المتصل",
       watcher: "المراقب",
       planner: "المخطط",
@@ -298,27 +343,17 @@ export const apps = {
       evaluator: "المقيّم",
     };
     const n = (value) => value.toLocaleString("en-US");
+    const short = (value) => String(Math.round(value * 10) / 10);
     let ratio = false;
     const paint = (data) => {
-      const { tts, stt } = data.voice;
+      const { live, voice } = data;
       const most = data.agents[0]?.[1] || 1;
-      const ring = el(
-        "div",
-        "ring",
-        el("b", "", tts.of ? n(tts.left) : n(tts.used)),
-        el("small", "", tts.of ? `باقي من ${n(tts.of)}` : "جملة منطوقة"),
-      );
-      ring.style.setProperty("--full", String(tts.of ? tts.left / tts.of : 1));
-      // The voice also has a token limit, so it can stop while requests are still left.
-      const out = data.blocked;
-      if (out) {
-        ring.replaceChildren(
-          el("b", "", "موقوف"),
-          el("small", "", out.seconds ? `${Math.ceil(out.seconds / 60)} دقيقة` : ""),
-        );
-        ring.style.setProperty("--full", "0");
-      }
-      ring.classList.toggle("low", Boolean(out) || (Boolean(tts.of) && tts.left / tts.of < 0.2));
+      const left = live ? Math.max(0, live.of - live.used) : 0;
+      const ring = live
+        ? el("div", "ring", el("b", "", short(left)), el("small", "", `دقيقة باقية من ${n(live.of)}`))
+        : el("div", "ring", el("b", "", n(voice.tts)), el("small", "", "جملة منطوقة"));
+      ring.style.setProperty("--full", String(live ? left / live.of : 1));
+      ring.classList.toggle("low", Boolean(live) && left / live.of < 0.2);
       const peak = Math.max(...data.calls, 1);
       box.replaceChildren(
         ...(this.handlers.preview ? [el("p", "demo-tag", "بيانات توضيحية · المعاينة فقط")] : []),
@@ -329,7 +364,7 @@ export const apps = {
           el(
             "div",
             "",
-            el("p", "", "توكنز اليوم"),
+            el("p", "", "توكنزك اليوم"),
             el("h3", "", n(data.tokens)),
             el("p", "note", `${n(data.requests)} طلب للنماذج`),
           ),
@@ -337,22 +372,14 @@ export const apps = {
         el(
           "p",
           "note",
-          this.handlers.preview
-            ? "الدائرة تعرض المتبقي من طلبات الصوت. اضغط على أي عمود لمعرفة استهلاك المكالمة."
-            : out
-              ? /TP[MD]|token/i.test(out.error)
-                ? "خلص حد كلام الصوت، حتى لو باقي طلبات."
-                : "الصوت موقوف من Groq الحين."
-              : tts.of
-                ? tts.left / tts.of < 0.2
-                  ? "النصاب بدأ يبح صوته. خفف تجارب."
-                  : "باقي طلبات صوت. Groq يحسب بعد حد لطول الكلام."
-                : "حد الصوت يبان بعد أول جملة منطوقة.",
+          live
+            ? "هذا استهلاكك أنت بس. صوت المتصل ينحسب بالدقيقة، واللي وراه يفكرون بالتوكنز."
+            : "هذا استهلاكك أنت بس، من هذا المتصفح.",
         ),
         el(
           "div",
           "inline",
-          el("h4", "", "الاستهلاك حسب الوكيل"),
+          el("h4", "", "مين صرفها؟"),
           button(
             "text-action",
             () => {
@@ -374,10 +401,10 @@ export const apps = {
                 el("div", "usage", bar),
               );
             })
-          : [el("p", "note", data.demo ? "الوضع التجريبي ما يصرف شي." : "ما صرفنا شي اليوم.")]),
+          : [el("p", "note", data.demo ? "الوضع التجريبي ما يصرف توكنز." : "ما صرفت شي اليوم.")]),
         ...(data.calls.length
           ? [
-              el("h4", "", "آخر المكالمات"),
+              el("h4", "", "آخر مكالماتك"),
               el(
                 "div",
                 "spark",
@@ -397,41 +424,35 @@ export const apps = {
               ),
             ]
           : []),
-        el("h4", "", "النماذج"),
+        ...(data.models.length || live ? [el("h4", "", "النماذج")] : []),
+        ...(live ? [el("div", "line", el("span", "", "صوت المتصل", el("small", "", "مكالمة حية")), rtl(`${short(live.used)} دقيقة`))] : []),
         ...data.models.map(([model, times, count]) =>
           el("div", "line", el("span", "", model, el("small", "", `${n(times)} طلب`)), el("b", "", n(count))),
         ),
-        el(
-          "div",
-          "line",
-          el("span", "", "فهم كلامك"),
-          el("b", "", stt.of ? `${n(stt.left)} / ${n(stt.of)}` : n(stt.used)),
-        ),
-        el("div", "line", el("span", "", "أخطاء اليوم"), el("b", "", n(data.errors))),
       );
     };
     if (this.handlers.preview) {
       paint({
-        voice: { tts: { of: 100, left: 72 }, stt: { of: 80, left: 63 } },
+        live: { used: 3.5, of: 10 },
+        voice: { tts: 0, stt: 0 },
         agents: [
-          ["caller", 2510],
-          ["watcher", 1100],
-          ["planner", 560],
+          ["watcher", 2510],
+          ["planner", 1100],
+          ["operator", 560],
           ["reviewer", 210],
         ],
         tokens: 4380,
         requests: 18,
         calls: [590, 860, 1180, 1750],
         models: [["نموذج تجريبي", 18, 4380]],
-        errors: 0,
       });
 
       return [box];
     }
     const refresh = async () => {
-      const response = await fetch("/api/usage").catch(() => null);
-      if (response?.ok) paint(await response.json());
-      else box.replaceChildren(el("p", "empty", response ? "الأرقام تطلع على جهاز السيرفر بس." : "السيرفر طافي."));
+      const data = await this.handlers.usage();
+      if (data) paint(data);
+      else if (!box.querySelector(".ring")) box.replaceChildren(el("p", "empty", "ما وصلنا للسيرفر. نحاول مرة ثانية."));
       setTimeout(() => {
         if (box.isConnected && this.view === "tokens") refresh();
       }, 4000);

@@ -8,7 +8,7 @@ from collections import defaultdict, deque
 
 import httpx
 
-from . import config, store
+from . import config, metrics, store
 
 
 class LLMError(RuntimeError):
@@ -181,7 +181,8 @@ async def _ask(state: dict, agent: str, provider: dict, payload: dict) -> str | 
             if agent == "caller":
                 _record(slot, time.perf_counter() - started)
             store.log(state["id"], agent, "llm", int((time.perf_counter() - started) * 1000),
-                      {"provider": provider["label"], "model": provider["model"], "usage": data.get("usage", {})})
+                      {"provider": provider["label"], "model": provider["model"], "usage": data.get("usage") or {}})
+            metrics.spent(agent, provider["model"], data.get("usage") or {}, provider.get("prices", {}).get(provider["model"]))
             return message if "tools" in payload else text
         error = "empty response"
     except httpx.HTTPStatusError as exc:

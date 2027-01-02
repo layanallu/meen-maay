@@ -9,7 +9,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
@@ -67,6 +67,10 @@ class StartRequest(BaseModel):
     voiced: bool = False  # The interface counts on the cloud voice
     live: bool = False  # The caller hears and talks at the same time
     host: bool = False  # The host's own browser, left out of the numbers
+
+
+class NameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=20)
 
 
 class TurnRequest(BaseModel):
@@ -178,6 +182,8 @@ async def start_call(body: StartRequest, request: Request) -> dict:
     if is_live:
         try:
             minutes.allowance(body.player, minutes.network(limits.visitor(request)))
+        except minutes.Busy:
+            pass  # His phone stays quiet until a call in progress gives its minutes back
         except minutes.Full as exc:
             raise _full(exc) from exc
     _check_day(body.voiced)
@@ -213,12 +219,14 @@ async def answer(call_id: str) -> dict:
 
 @app.post("/api/calls/{call_id}/line")
 def ask_for_line(call_id: str, request: Request) -> dict:
-    """Before the phone rings, a live call needs a free line. 0 means it is held, anything else is the place in the queue."""
+    """Before the phone rings, a live call needs a free line. 0 means it is held, anything else is the place in the queue.
+    wait is about how many minutes that may take."""
     state = _load(call_id)
     if not state.get("live") or state["status"] != "ringing":
         raise HTTPException(409, "المكالمة منتهية")
     try:
-        return {"place": minutes.ask(call_id, state["player"], minutes.network(limits.visitor(request)))}
+        place = minutes.ask(call_id, state["player"], minutes.network(limits.visitor(request)))
+        return {"place": place, "wait": minutes.wait(place)} if place else {"place": 0}
     except minutes.Full as exc:
         raise _full(exc) from exc
 
@@ -519,11 +527,18 @@ def host_numbers(request: Request) -> dict:
 
 
 @app.get("/api/usage")
-def usage(request: Request) -> dict:
-    """Today's consumption for the tokens app: counts only, no keys, names or call content."""
-    if not limits.is_local(request):
-        raise HTTPException(403, "local only")
-    return metrics.today() | {"blocked": voice.blocked()}
+def usage(player: str = Query(pattern=r"^[A-Za-z0-9-]{8,64}$")) -> dict:
+    """What this browser used today, for the tokens app: counts only, no keys, names or call content."""
+    return metrics.today(player) | {"live": minutes.of_player(player) if config.LIVE_CALLS else None}
+
+
+@app.post("/api/phone")
+def browse(body: NameRequest) -> dict:
+    """A phone to look around in when no calls are coming. Nothing is saved, and no model is asked."""
+    name = guards.mask_pii(body.name)[0]
+    if guards.is_injection(name) or not name.replace(" ", "").isalpha():
+        raise HTTPException(422, "اكتب اسم بحروف فقط")
+    return phone.build(name, {"topic": "", "notices": []})
 
 
 @app.get("/api/players/{player}")

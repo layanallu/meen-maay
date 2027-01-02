@@ -382,6 +382,12 @@ blockquote { font-size: 19px; font-weight: 500; margin: 2px 0 6px; }
 .playing .wave i { background: #b3a4ff; animation: dot .7s infinite alternate; }
 
 /* Tokens */
+.tips { display: grid; gap: 12px; }
+.tips h4 { margin-top: 10px; }
+.tip-card { padding: 20px; border-radius: 22px; background: #ffd54a; color: #3a2600; text-align: center; }
+.tip-card strong { display: block; font-size: 24px; line-height: 1.35; }
+.tip-card small + strong { font-size: 54px; line-height: 1.1; }
+.tip-card small { font-size: 15px; color: inherit; }
 .token-top { display: flex; align-items: center; gap: 20px; margin-bottom: 6px; }
 .token-top h3 { font-size: 34px; font-variant-numeric: tabular-nums; }
 .ring { width: 124px; height: 124px; flex: none; border-radius: 50%; display: grid; place-content: center; text-align: center; background: radial-gradient(closest-side, var(--app) 80%, transparent 81%), conic-gradient(#f0a63a calc(var(--full) * 360deg), var(--rule) 0); }
@@ -506,5 +512,4 @@ blockquote { font-size: 19px; font-weight: 500; margin: 2px 0 6px; }
 .airplane :is(.signal, .network-name) { display: none; }
 
 /* Waiting for a free line, and a call that was missed */
-.waiting { margin-top: 14px; padding: 14px 18px; border-radius: 20px; font-size: 15px; line-height: 1.7; text-align: center; }
 .call-back { margin-top: 14px; }

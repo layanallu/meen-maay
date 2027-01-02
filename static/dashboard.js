@@ -3,11 +3,13 @@ const AGENTS = { planner: "المخطط", caller: "المتصل", watcher: "ال
   player: "لاعب محاكى", evaluator: "المقيّم", tts: "نطق الصوت", stt: "فهم الصوت", wait: "انتظار اللاعب" };
 const OUTCOMES = [["caught", "كشفوا النصاب"], ["trusted_right", "عرفوا الصادق"], ["fooled", "انخدعوا وعطوه اللي يبي", true],
   ["wronged", "ظلموا الصادق", true], ["lucky", "حسبوا النصاب صادق وما عطوه شي", true]];
+const LINKS = [["operator", "المتصل يطلب من المنفذ، ويجيه الجواب"], ["phone", "الرسالة تنرسل، والجوال يأكد إنها ظهرت"], ["watcher", "كلام اللاعب يوصل للمراقب، ويقراه"]];
 const SHOWN = 8;
 
 const $ = (id) => document.getElementById(id);
 const number = (n) => Math.round(n).toLocaleString("en-US");
 const share = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : "-");
+const dollars = (n) => `\u2066$${n && n < 0.1 ? n.toFixed(4) : n.toFixed(2)}\u2069`; // Kept left to right inside Arabic
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 const hourName = (hour) => `${hour % 12 || 12} ${hour < 12 ? "ص" : "م"}`;
 const shortDay = (day) => `${Number(day.slice(8))}/${Number(day.slice(5, 7))}`;
@@ -170,6 +172,56 @@ function draw(data, length) {
   $("survey-about").textContent = rated ? `جاوب ${number(rated)} من ${number(judged)} (${share(rated, judged)})` : "ما جاوب أحد في هذي المدة.";
 
   drawStories(data, sum, false);
+  drawText(chosen, sum, data.live);
+  drawLinks(sum);
+}
+
+// Everything but the voice: the planner, the watcher, the operator and the reviewer, each on whichever model answered
+function drawText(chosen, sum, live) {
+  const agents = {};
+  const models = {};
+  for (const { counts } of chosen) {
+    for (const [name, count] of Object.entries(counts)) {
+      const [, what, agent, model] = name.match(/^text:(\w+):(\w+):(.+)$/) || [];
+      if (!what) continue;
+      for (const use of [agents[agent] ||= {}, models[model] ||= {}]) use[what] = (use[what] || 0) + count;
+    }
+  }
+  const all = (what) => Object.values(agents).reduce((total, use) => total + (use[what] || 0), 0);
+  const size = (use) => (use.in || 0) + (use.out || 0);
+  const tokens = all("in") + all("out");
+  const voice = chosen.reduce((total, day) => total + day.used, 0) * live.price;
+  const spent = voice + all("cost");
+  const rows = (group, names = {}) => Object.entries(group).sort(([, a], [, b]) => size(b) - size(a)).map(([key, use]) => ({
+    name: names[key] || key, value: share(size(use), tokens), part: size(use) / (tokens || 1),
+    extra: `${number(size(use))} توكن`, note: `${number(use.requests || 0)} طلب، ${use.unpriced ? "بدون سعر معروف" : `بـ ${dollars(use.cost || 0)}`}`,
+  }));
+  $("text-about").textContent = tokens ? `كل اللي يشتغل ورا المكالمة غير الصوت. التكلفة بالسعر المعلن، والخطة المجانية ما تدفع منها شي.${all("unpriced") ? " فيه نموذج ما نعرف سعره، فالمجموع أقل من الحقيقي." : ""}`
+    : "ما انصرفت توكنز في هذي المدة.";
+  figures($("text"), [
+    [number(tokens), "توكن", tokens ? `${share(all("in"), tokens)} قراءة و${share(all("out"), tokens)} كتابة` : ""],
+    [sum("calls") ? number(tokens / sum("calls")) : "-", "توكن للمكالمة، المتوسط"],
+    [dollars(all("cost")), "تكلفة التوكنز", spent ? `${share(all("cost"), spent)} من المصروف` : ""],
+    [dollars(voice), "تكلفة الصوت", spent ? `${share(voice, spent)} من المصروف` : ""],
+    [dollars(spent), "المجموع"],
+  ]);
+  bars($("text-agents"), rows(agents, AGENTS));
+  bars($("text-models"), rows(models));
+}
+
+// The hand-offs of live calls. Each one is counted when it ends, late and failed ones too
+function drawLinks(sum) {
+  const rows = LINKS.map(([key, name]) => {
+    const [ok, late, failed] = ["ok", "late", "failed"].map((how) => sum(`link:${key}:${how}`));
+    return { name, ok, late, failed, all: ok + late + failed, seconds: sum(`link:${key}:seconds`) };
+  }).filter((link) => link.all);
+  const [all, ok] = ["all", "ok"].map((what) => rows.reduce((total, link) => total + link[what], 0));
+  const exact = (part, whole) => (part === whole ? "100%" : `${(Math.floor((part / whole) * 1000) / 10).toFixed(1)}%`); // Never rounded up to 100
+  $("links-about").textContent = all ? `${number(ok)} من ${number(all)} مرة وصلت بوقتها (${exact(ok, all)}). واللي تأخر أو فشل معدود هنا بعد.` : "ما فيه مكالمات حية في هذي المدة.";
+  bars($("links"), rows.map((link) => ({
+    name: link.name, value: exact(link.ok, link.all), part: link.ok / link.all,
+    extra: `${number(link.ok)} من ${number(link.all)}`, note: `المتوسط ${(link.seconds / link.all).toFixed(1)} ث، تأخر ${number(link.late)}، فشل ${number(link.failed)}`,
+  })));
 }
 
 function drawMonth(data, first) {
@@ -188,7 +240,15 @@ function drawMonth(data, first) {
       ["حكموا غلط", number(get(day, "wrong"))], ["دقيقة كلام", number(get(day, "seconds") / 60)]],
   })));
 
+  const total = (day, kind) => Object.entries(day.counts).reduce((sum, [name, count]) => sum + (kind.test(name) ? count : 0), 0);
+  const cost = (day) => total(day, /^text:cost:/);
+  columns($("text-days"), days.map((day, index) => ({
+    ...label(day, index), out: false, parts: [{ value: total(day, /^text:(in|out):/) }], title: shortDay(day.day),
+    rows: [["توكن", number(total(day, /^text:(in|out):/))], ["تكلفتها", dollars(cost(day))], ["تكلفة الصوت", dollars(day.used * data.live.price)]],
+  })));
+
   const { live } = data;
+  const text = data.days.reduce((sum, day) => sum + cost(day), 0);
   const spent = days.reduce((total, day) => total + day.used, 0);
   $("minutes-about").textContent = spent ? `${number(spent)} دقيقة في آخر 30 يوم، والخط المتقطع حد اليوم` : "ما انصرفت دقايق صوت للحين.";
   columns($("minutes"), days.map((day, index) => ({
@@ -199,7 +259,8 @@ function drawMonth(data, first) {
   bars($("money"), [
     { name: "من رصيد الدقايق كله", value: share(live.used, live.total), extra: `${number(live.used)} من ${number(live.total)} دقيقة`, part: live.used / live.total },
     { name: "من دقايق اليوم", value: share(live.usedToday, live.day), extra: `${number(live.usedToday)} من ${number(live.day)} دقيقة`, part: live.usedToday / live.day },
-    { name: "صرفت على الصوت", value: `$${live.spent.toFixed(2)}`, extra: `من $${(live.total * live.price).toFixed(2)}`, part: live.used / live.total },
+    { name: "صرفت على الصوت", value: dollars(live.spent), extra: `من $${(live.total * live.price).toFixed(2)}`, part: live.used / live.total },
+    { name: "صرفت على توكنز باقي النماذج", value: dollars(text), extra: `${share(text, text + live.spent)} من المصروف كله`, part: text / (text + live.spent || 1) },
   ]);
 }
 

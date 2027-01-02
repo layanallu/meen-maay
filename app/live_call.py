@@ -27,7 +27,9 @@ BYE = 2.5  # After his goodbye the caller waits this long, in case the player go
 STUCK = 15  # An ending that was decided but never spoken
 SILENT = 15  # Then he asks "hello?", and hangs up after the same time again
 GONE = 10  # No sound at all from the page: it was closed, or the phone put it to sleep
-SHOWN = 6  # The page normally says when a message shows up. Without that, it is taken as shown
+SHOWN = 6  # The page normally says when a message shows up. Without that, he is told to ask
+ANSWER_SOON = 4  # He asked for something and still hears nothing, so he learns that it is being worked on
+ANSWER_BY = 11  # Every request has its final answer by now, whatever happened to the operator
 READ_LIMIT = 3  # What a closing call still waits for
 FAILED = {"down", "policy", "credit", "key", "model", "limit"}
 
@@ -64,9 +66,12 @@ class Call:
         self.steered = ""
         self.player_turns = 0
         self.unread: list[str] = []  # Replies the watcher has not read
+        self.missed = ""  # Words the watcher failed to read
         self.reader: asyncio.Task | None = None
         self.jobs: set[asyncio.Task] = set()
         self.sending = asyncio.Lock()
+        self.asked: dict[str, tuple[float, asyncio.Task]] = {}  # Requests that are still without a final answer
+        self.known: set[str] = set()  # Every request ever made, since a repeated event must not repeat the work
         self.awaited: list[tuple[str | None, float]] = []  # Messages sent but not seen on the phone yet
         self.shown_after = 0  # The player's replies when the last message showed up
         self.opened = False
@@ -137,7 +142,7 @@ class Call:
                 await live.tell(self.socket, {"type": "words", "who": who, "text": event["delta"]})
             elif kind == "session.delegation.created":
                 task = event.get("delegation_id") or (event.get("delegation") or {}).get("id")
-                self.job(self.serve(task))
+                self.request(task)
             elif kind == "error":
                 error = event.get("error") or {}
                 reason = live.reason(error)
@@ -224,12 +229,24 @@ class Call:
     async def read(self) -> None:
         """Read what the player said while the call goes on. Replies that come in meanwhile are read together next."""
         while self.unread:
-            words, turn = " ".join(self.unread), self.player_turns
+            words, turn = " ".join([self.missed, *self.unread]).strip(), self.player_turns
+            self.missed = ""
             self.unread.clear()
             snapshot = store.load_call(self.id)
             while snapshot["turns"][-1]["who"] == "caller" and len(snapshot["turns"]) > 1:
                 snapshot["turns"].pop()
-            note = await agents.watch({**snapshot, "unread": words})
+            began = time.monotonic()
+            try:
+                note = await agents.watch({**snapshot, "unread": words})
+            except Exception:  # A strange answer from a model must not stop the reading for the rest of the call
+                log.exception("live: reading failed")
+                note = None
+            failed = note is None or note["guessed"] and not config.DEMO_MODE
+            insights.handed("watcher", "failed" if failed else "ok", time.monotonic() - began)
+            if failed:
+                self.missed = words  # Read again together with his next reply
+            if note is None:
+                continue
             async with self.lock:
                 state = store.load_call(self.id)
                 if state["status"] != "active":
@@ -283,6 +300,35 @@ class Call:
         self.jobs.add(task)
         task.add_done_callback(self.jobs.discard)
 
+    def request(self, delegation: str | None) -> None:
+        """He asked for something. From here on he is owed exactly one final answer."""
+        delegation = delegation or f"request-{len(self.known)}"
+        if delegation in self.known:
+            return
+        self.known.add(delegation)
+        self.asked[delegation] = time.monotonic(), asyncio.create_task(self.promise(delegation))
+        self.job(self.serve(delegation))
+
+    async def promise(self, delegation: str) -> None:
+        """Keeps the answer on time by itself, so it does not depend on the operator, its model or the tools."""
+        await asyncio.sleep(ANSWER_SOON)
+        await self.tell_caller("thinking", "زميلك للحين يشتغل على طلبك. كمّل سوالف معه عادي، ولا تقول إن شي انرسل.", delegation)
+        await asyncio.sleep(ANSWER_BY - ANSWER_SOON)
+        await self.answer(delegation, "instructions", "ما انرسل شي للحين. كمّل معه من اللي تعرفه بجملة قصيرة.", "late")
+
+    async def answer(self, delegation: str | None, kind: str, content: str, how: str = "ok") -> bool:
+        """The final answer to a request. Only the first one counts."""
+        began, promise = self.asked.pop(delegation, (None, None))
+        if began is None:
+            return False
+        if promise is not asyncio.current_task():
+            promise.cancel()
+        took = time.monotonic() - began
+        insights.handed("operator", how, took)
+        store.log(self.id, "operator", "answer", int(took * 1000), {"how": how})
+        await self.tell_caller(kind, content, delegation)
+        return True
+
     async def serve(self, delegation: str | None) -> None:
         """The caller asked for something, or may have promised a message without asking. One job at a time, so nothing goes out twice."""
         async with self.sending:
@@ -291,22 +337,34 @@ class Call:
                 return
             if self.spoken["caller"].strip():
                 state["turns"].append({"who": "caller", "text": guards.mask_pii(self.spoken["caller"])[0], "at": graph.elapsed(state)})
-            done = await operator_agent.serve(state, bool(delegation), self.player_turns > self.shown_after and not self.awaited)
-            if done["sent"]:
+            before = operator_agent.sent_to(self.id)
+            try:
+                done = await asyncio.wait_for(
+                    operator_agent.serve(state, bool(delegation), self.player_turns > self.shown_after and not self.awaited), ANSWER_BY)
+            except Exception:  # Whatever broke, what really left is in the record and not in the answer we did not get
+                log.exception("live: the operator failed")
+                done = {"sent": None, "why": "failed"}
+            new = operator_agent.sent_to(self.id)[len(before):]
+            if new:
                 self.awaited.append((delegation, time.monotonic()))
                 await live.tell(self.socket, {"type": "inbox"})
-                if delegation:
-                    await self.tell_caller("thinking", "زميلك أرسل الرسالة وهي في الطريق لجواله. لا تقول وصلت للحين.", delegation)
-            elif delegation:
-                await self.tell_caller("instructions", "ما انرسل شي جديد. اللي انرسل قبل موجود في رسايل جواله. كمّل معه عادي بجملة قصيرة."
-                                       if done["why"] == "already sent" else "ما انرسل شي. كمّل معه من اللي تعرفه بجملة قصيرة.", delegation)
+                on_its_way = "زميلك أرسل الرسالة وهي في الطريق لجواله. لا تقول وصلت للحين."
+                if not await self.answer(delegation, "thinking", on_its_way) and delegation:
+                    await self.tell_caller("thinking", on_its_way)  # Later than his answer, and still true
+            else:
+                await self.answer(delegation, "instructions", "ما انرسل شي جديد. اللي انرسل قبل موجود في رسايل جواله. كمّل معه عادي بجملة قصيرة."
+                                  if done["why"] == "already sent" else "ما انرسل شي. كمّل معه من اللي تعرفه بجملة قصيرة.",
+                                  "failed" if done["why"] == "failed" else "ok")
 
-    async def message_shown(self) -> None:
+    async def message_shown(self, seen: bool = True) -> None:
+        """seen: the page said so itself. Otherwise nobody knows, and he must not claim that it arrived."""
         if not self.awaited:
             return
-        delegation, _ = self.awaited.pop(0)
+        delegation, began = self.awaited.pop(0)
         self.shown_after = self.player_turns
-        await self.tell_caller("commentary" if delegation else "thinking", "الرسالة ظهرت في جواله الحين.", delegation)
+        insights.handed("phone", "ok" if seen else "late", time.monotonic() - began)
+        await self.tell_caller("commentary" if delegation else "thinking", "الرسالة ظهرت في جواله الحين." if seen
+                               else "الرسالة انرسلت، وما تأكدنا إنها ظهرت له. اسأله إذا وصلته، ولا تقول إنها وصلت.", delegation)
 
     # --- Keeping time ---
 
@@ -328,7 +386,7 @@ class Call:
                 self.nudged = now
                 await self.tell_caller("instructions", "الشخص ساكت من فترة. قل «ألو؟ تسمعني؟» بس، وانتظره.")
             if self.awaited and now - self.awaited[0][1] > SHOWN:
-                await self.message_shown()
+                await self.message_shown(seen=False)
             if not self.wrapped and now - self.began > self.seconds - min(60, self.seconds / 4):
                 self.wrapped = True
                 await self.steer(f"{director.CLOSINGS['long']} إذا سألك شي جاوبه بكلمتين، وبعدها ودعه.")
@@ -361,7 +419,7 @@ class Call:
                     await asyncio.wait(work)
         except (TimeoutError, websockets.WebSocketException, RuntimeError, WebSocketDisconnect):
             pass
-        for task in (self.reader, *self.jobs):
+        for task in (self.reader, *self.jobs, *(promise for _, promise in self.asked.values())):
             if task and not task.done():
                 task.cancel()
 

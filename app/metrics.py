@@ -49,14 +49,26 @@ def summary() -> dict:
     }
 
 
-def today() -> dict:
-    """Consumption since midnight, for the tokens app."""
+def spent(agent: str, model: str, usage: dict, price: list[float] | None) -> None:
+    """The tokens of one request and what they cost at the list price. price: dollars for a million tokens in, in from the cache, and out."""
+    read, wrote = usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0
+    cached = min(read, (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+    counts = {"requests": 1, "in": read, "out": wrote}
+    if price:
+        counts["cost"] = ((read - cached) * price[0] + cached * price[1] + wrote * price[2]) / 1e6
+    else:
+        counts["unpriced"] = read + wrote
+    store.tally({f"text:{what}:{agent}:{model}": count for what, count in counts.items() if count})
+
+
+def today(player: str) -> dict:
+    """What one player used since midnight, for the tokens app."""
     midnight = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
     with store._db() as db:
-        rows = db.execute("SELECT call_id, agent, kind, detail, created FROM events WHERE created >= ? ORDER BY id",
-                          (midnight,)).fetchall()
+        rows = db.execute("""SELECT call_id, agent, kind, detail FROM events WHERE created >= ? AND call_id IN (SELECT id FROM calls WHERE player=?)
+                             ORDER BY id""", (midnight, player)).fetchall()
     agents, models, calls = Counter(), defaultdict(lambda: [0, 0]), {}
-    voice, requests, errors = {"tts": {"used": 0}, "stt": {"used": 0}}, 0, 0
+    voice, requests, errors = Counter(), 0, 0
     for row in rows:
         detail, kind = json.loads(row["detail"]), row["kind"]
         if kind == "llm":
@@ -67,12 +79,10 @@ def today() -> dict:
             models[detail["model"]][0] += 1
             models[detail["model"]][1] += count
             calls[row["call_id"]] = calls.get(row["call_id"], 0) + count
-        elif kind in voice:
-            voice[kind]["used"] += 1
-            if "left" in detail:
-                voice[kind] |= {"left": detail["left"], "of": detail["of"]}
+        elif kind in {"tts", "stt"}:
+            voice[kind] += 1
         elif kind == "error":
             errors += 1
     return {"tokens": sum(agents.values()), "requests": requests, "errors": errors, "agents": agents.most_common(),
             "models": [[name, *counts] for name, counts in sorted(models.items(), key=lambda m: -m[1][1])],
-            "calls": list(calls.values())[-8:], "voice": voice, "demo": config.DEMO_MODE}
+            "calls": list(calls.values())[-8:], "voice": {"tts": voice["tts"], "stt": voice["stt"]}, "demo": config.DEMO_MODE}

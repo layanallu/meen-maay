@@ -426,7 +426,13 @@ def test_every_limit_holds_even_for_calls_that_start_together(client, gpt, monke
     ready(client, "player-number-1")
     ready(client, "player-number-2")  # 5 minutes are held, so this one gets 4
     assert sorted(s.seconds for s in minutes._seats.values()) == [240, 300]
-    full = client.post("/api/calls", json={"player": "player-number-3", "name": "سارة", "live": True})
+    third = {"player": "player-number-3", "name": "سارة", "live": True}
+    early = client.post("/api/calls", json=third)  # Those two may not use all of it, so he waits instead of hearing that the day is over
+    assert client.post(f"/api/calls/{early.json()['id']}/line").json()["place"] == 1
+    for call_id in list(minutes._seats):
+        minutes.begin(call_id)
+        minutes.settle(call_id, 250)
+    full = client.post("/api/calls", json=third)
     assert full.status_code == 503 and full.json()["detail"] == "live:day" and int(full.headers["retry-after"]) > 0
 
 
@@ -574,3 +580,184 @@ def test_rafiq_talks_like_himself():
 def test_no_caller_gets_an_egyptian_voice():
     used = {live.voice_for(scenarios.cast(card_id, "ليان")) for card_id in scenarios.load_all() for _ in range(4)}
     assert not used & {"nader", "yomna"} and len(used) > 2
+
+
+# --- The parts reach each other, whatever the story and whatever breaks ---
+
+class _Side:
+    """One end of the call, without a network. It keeps everything that was sent to it."""
+
+    def __init__(self):
+        self.got = []
+
+    async def send(self, raw):
+        self.got.append(json.loads(raw))
+
+    async def send_json(self, message):
+        self.got.append(message)
+
+
+BREAKS = ["sends", "sends nothing", "model down", "crash", "hangs", "slow", "tool refuses", "answer lost"]
+
+
+async def _one_request(scenario, how):
+    card = scenarios.cast(scenario, "سارة")
+    state = {"id": f"{scenario}-{how}", "player": PLAYER, "scenario": scenario, "card": card, "legit": card["legit"], "tactic": "", "name": "سارة",
+             "created": time.time(), "answered": time.time(), "status": "active", "live": True, "provider": None,
+             "turns": [{"who": "caller", "text": "هلا", "at": 0}, {"who": "player", "text": "هلا والله، تفضل", "at": 1}]}
+    store.save_call(state)
+    page, caller = _Side(), _Side()
+    call = live_call.Call(page, state["id"], asyncio.Lock(), 300)
+    call.line, call.card, call.player_turns = caller, card, 1
+    for task in ("a", "a", "b"):  # The same request twice, and another one before the first was answered
+        call.request(task)
+    await asyncio.sleep(live_call.ANSWER_BY + 0.3)
+    left = len(operator_agent.sent_to(state["id"]))
+    shown = [e for e in caller.got if "ظهرت في جواله" in e["content"]]
+    before = len(shown)
+    while call.awaited:
+        await call.message_shown()
+    shown = [e for e in caller.got if "ظهرت في جواله" in e["content"]]
+    await call.settle()
+    return {"caller": caller.got, "inbox": sum(m["type"] == "inbox" for m in page.got), "left": left, "before": before, "shown": len(shown), "open": call.asked}
+
+
+@pytest.mark.parametrize("how", BREAKS)
+def test_every_request_is_answered_once_and_truthfully_in_every_story(monkeypatch, how):
+    """Not one story and its words: all of them, each with the same ways to fail."""
+    monkeypatch.setattr(live_call, "ANSWER_SOON", 0.4)
+    monkeypatch.setattr(live_call, "ANSWER_BY", 1.5)
+    monkeypatch.setattr(config, "DEMO_MODE", False)
+    real = operator_agent.tools.call
+
+    async def chat(state, agent, messages, *args, **kwargs):
+        if how == "model down":
+            raise llm.LLMError("http 500")
+        if how == "crash":
+            raise AttributeError("unexpected answer")
+        await asyncio.sleep({"hangs": 60, "slow": 0.7}.get(how, 0))
+        kinds = operator_agent._sendable(state["card"])
+        if how == "sends nothing" or not kinds:
+            return {"content": "لا شي"}
+        return {"tool_calls": [{"id": "t", "function": {"name": "send_message", "arguments": json.dumps({"kind": sorted(kinds)[0]})}}]}
+
+    async def tool(agent, call_id, name, arguments):
+        if how == "tool refuses":
+            raise operator_agent.tools.ToolError("refused")
+        result = await real(agent, call_id, name, arguments)
+        if how == "answer lost":
+            raise RuntimeError("sent, and then broke")
+        return result
+    monkeypatch.setattr(operator_agent, "chat", chat)
+    monkeypatch.setattr(operator_agent.tools, "call", tool)
+
+    async def all_stories():
+        return dict(zip(scenarios.load_all(), await asyncio.gather(*(_one_request(s, how) for s in scenarios.load_all()))))
+    results = asyncio.run(all_stories())
+    assert len(results) == len(scenarios.load_all()) >= 48
+    for story, seen in results.items():
+        final = [e["delegation_id"] for e in seen["caller"] if e["delegation_id"] and "للحين يشتغل" not in e["content"] and "ظهرت" not in e["content"]]
+        assert sorted(final) == ["a", "b"] and not seen["open"], (story, seen)
+        assert seen["before"] == 0, story  # Nobody says "it is on your phone" before the phone said so
+        assert seen["shown"] == seen["inbox"], (story, seen)
+        assert bool(seen["left"]) == bool(seen["inbox"]), (story, seen)  # What left is what he was told about
+        if seen["left"] == 0:
+            assert not any("أرسل الرسالة" in e["content"] for e in seen["caller"]), story
+    if how in {"sends", "slow", "answer lost"}:
+        assert any(seen["left"] for seen in results.values())
+    counts = insights.summary()["days"][-1]["counts"]
+    assert sum(counts.get(f"link:operator:{k}", 0) for k in ("ok", "late", "failed")) == 2 * len(results)
+
+
+def test_every_story_reaches_the_live_caller_whole():
+    """Everything he needs to answer about a story, and exactly what his operator can send in it."""
+    for story in scenarios.load_all():
+        card = scenarios.cast(story, "سارة")
+        text = live.instructions(card, "سارة", True, "female", "الاستعجال")
+        parts = [card["caller"], card["org"], card["situation"], card["goal"], card["persona"], card["twist"], *card["facts"], *card["background"], *card["moves"]]
+        assert [part for part in parts if part not in text] == [], story
+        kinds = operator_agent._sendable(card)
+        names = {"code": "رمز", "account": "حساب", "location": "موقع"}
+        sends = agents.can_send(card)
+        assert sends in text and all((word in sends) == (kind in kinds) for kind, word in names.items()), (story, kinds, sends)
+
+
+def test_a_message_nobody_confirmed_is_not_called_arrived(client, gpt, monkeypatch):
+    monkeypatch.setattr(live_call, "SHOWN", 0.2)
+    force(monkeypatch, "bank_scam")
+    models(monkeypatch, operator=lambda _: "code")
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        gpt.up()
+        gpt.delegates()
+        gpt.told("ما تأكدنا")
+        socket.send_text("hangup")
+        until(socket, "end")
+    assert not any("ظهرت في جواله الحين" in e.get("content", "") for e in gpt.seen)
+
+
+def test_words_the_watcher_failed_to_read_are_read_with_the_next_ones(client, gpt, monkeypatch):
+    force(monkeypatch, "sale_scam")
+    models(monkeypatch)
+    read = []
+
+    async def watch(state):
+        read.append(state["unread"])
+        if len(read) == 1:
+            raise AttributeError("a list instead of an object")
+        return {"guessed": False, "meaning": None, "mood": "unsure", "hint": "", "gave_in": False, "at": 0, "status": "open", "off_topic": False, "remember": [], "turn": 1}
+    monkeypatch.setattr(agents, "watch", watch)
+    call_id = ready(client)
+    with dial(client, call_id) as socket:
+        until(socket, "ready")
+        gpt.up()
+        gpt.hears("تمام بحول لك")
+        soon(lambda: read)
+        gpt.says("الله يعافيك")
+        gpt.hears("وين الحساب")
+        soon(lambda: len(read) == 2)
+        socket.send_text("hangup")
+        until(socket, "end")
+    assert read[1] == "تمام بحول لك وين الحساب"
+
+
+# --- What the player and the host see about it ---
+
+def test_the_wait_is_estimated_from_the_lines(monkeypatch):
+    minutes._seats.clear()
+    monkeypatch.setattr(config, "LIVE_LINES", 2)
+    now = time.monotonic()
+    minutes._seats.update(a=minutes.Seat("p1", "n", 300, now, now - 150, True), b=minutes.Seat("p2", "n", 300, now, now - 30, True))
+    assert [minutes.wait(place) for place in (1, 2, 3, 4)] == [1, 3, 4, 6]  # 30 s, 150 s, then each line again after a whole call
+    minutes._seats.clear()
+
+
+def test_a_player_sees_only_their_own_tokens(client, gpt):
+    mine, other = ready(client), ready(client, "someone-else")
+    for call_id, count in ((mine, 90), (other, 5000)):
+        store.log(call_id, "watcher", "llm", 5, {"provider": "x", "model": "m", "usage": {"prompt_tokens": count, "completion_tokens": 10}})
+    minutes.begin(mine)
+    minutes.settle(mine, 120)
+    seen = client.get("/api/usage", params={"player": PLAYER}, headers={"x-forwarded-for": "1.2.3.4"}).json()
+    assert seen["tokens"] == 100 and seen["calls"] == [100] and seen["live"] == {"used": 2, "of": 10}
+    assert client.get("/api/usage", params={"player": "nobody-here"}).json()["tokens"] == 0
+
+
+def test_every_model_request_is_counted_with_its_cost(client):
+    from app import metrics
+    metrics.spent("watcher", "gpt-6-luna", {"prompt_tokens": 1_000_000, "completion_tokens": 100_000, "prompt_tokens_details": {"cached_tokens": 500_000}},
+                  config.PROVIDERS["openai"]["prices"]["gpt-6-luna"])
+    metrics.spent("operator", "new-model", {"prompt_tokens": 10, "completion_tokens": 5}, None)
+    counts = client.get("/api/insights").json()["days"][-1]["counts"]
+    assert counts["text:cost:watcher:gpt-6-luna"] == pytest.approx(0.05 + 0.005 + 0.05)
+    assert counts["text:unpriced:operator:new-model"] == 15 and "text:cost:operator:new-model" not in counts
+    for provider in config.PROVIDERS.values():
+        if provider["model"] == json.loads((config.ROOT / "providers.json").read_text())[provider["name"]]["model"]:
+            assert len(provider["prices"][provider["model"]]) == 3
+
+
+def test_a_phone_to_look_around_in_needs_no_call(client):
+    phone = client.post("/api/phone", json={"name": "سارة"}).json()
+    assert phone["identity"]["name"] == "سارة" and phone["chats"] and not store.count_since(0)
+    assert client.post("/api/phone", json={"name": "123"}).status_code == 422

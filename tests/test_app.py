@@ -1123,21 +1123,20 @@ def test_silent_or_cut_audio_is_requested_again_and_never_cached(client, monkeyp
         asyncio.run(voice.speak("c", "جملة ثانية طويلة شوي عن البطاقة", "noura"))
 
 
-def test_usage_and_full_trace_are_only_for_this_machine(client, monkeypatch):
+def test_the_full_trace_is_only_for_this_machine(client, monkeypatch):
     force(monkeypatch, "bank_scam")
     call = begin(client)
     say(client, call, "إيه")
     store.log(call["id"], "caller", "llm", 900, {"provider": "Gemini", "model": "m", "usage": {"prompt_tokens": 90, "completion_tokens": 10}})
     store.log(call["id"], "voice", "tts", 900, {"left": 40, "of": 100})
     store.log(call["id"], "guard", "secret_given", 0, {"at": 3})
-    data = client.get("/api/usage").json()
-    assert data["tokens"] == 100 and data["voice"]["tts"] == {"used": 1, "left": 40, "of": 100}
+    data = client.get("/api/usage", params={"player": PLAYER}).json()
+    assert data["tokens"] == 100 and data["voice"] == {"tts": 1, "stt": 0}
     url, away = f"/api/calls/{call['id']}/trace", {"x-forwarded-for": "1.2.3.4"}
     secret = lambda reply: next((e["detail"] for e in reply.json()["events"] if e["kind"] == "secret_given"), None)
     assert secret(client.get(url)) is None
     assert secret(client.get(f"{url}?full=1")) == {"at": 3}
     assert secret(client.get(f"{url}?full=1", headers=away)) is None
-    assert client.get("/api/usage", headers=away).status_code == 403
     events = client.get(url).json()["events"]
     assert client.get(f"{url}?after={events[-2]['id']}").json()["events"] == events[-1:]
 
@@ -1185,7 +1184,7 @@ def test_exhausted_voice_is_explained_before_the_phone_rings(client, monkeypatch
     assert reply.status_code == 503 and reply.json()["detail"] == "voice:limit"
     assert 830 <= int(reply.headers["retry-after"]) <= 840
     assert client.post("/api/calls", json={**body, "voiced": False}).status_code == 200
-    blocked = client.get("/api/usage").json()["blocked"]
+    blocked = voice.blocked()
     assert "TPD" in blocked["error"] and blocked["seconds"] > 800
 
 
@@ -1733,7 +1732,7 @@ def test_old_calls_are_deleted_only_when_asked(client, monkeypatch, tmp_path):
 # --- When the operator sends, and when it sends again -----------------------------
 
 def _operator_state(monkeypatch, card_id, *lines, sent=(), **extra):
-    monkeypatch.setattr(operator_agent, "_sent", lambda call_id: list(sent))
+    monkeypatch.setattr(operator_agent, "sent_to", lambda call_id: list(sent))
     return {**_call_state(card_id, *lines), "line": lines[-1], **extra}
 
 

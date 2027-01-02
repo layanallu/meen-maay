@@ -15,15 +15,19 @@ RIGHT = {"caught", "trusted_right"}
 
 
 def add(name: str, count: float = 1) -> None:
-    with store._db() as db:
-        db.execute("INSERT INTO tally VALUES (?,?,?) ON CONFLICT(day, name) DO UPDATE SET count=count+excluded.count",
-                   (minutes.today(), name, count))
+    store.tally({name: count})
 
 
 def _at_hour(name: str, count: float = 1) -> None:
     """The same count for its day and for its hour, so the host sees when people come."""
     add(name, count)
     add(f"hour:{time.strftime('%H')}:{name}", count)
+
+
+def handed(to: str, how: str, seconds: float) -> None:
+    """One hand-off between the parts of a live call: to the operator, the watcher or the phone. how: ok, late or failed."""
+    add(f"link:{to}:{how}")
+    add(f"link:{to}:seconds", round(seconds, 2))
 
 
 def visit(player: str) -> None:

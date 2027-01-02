@@ -157,7 +157,7 @@ SPOKEN_SAMPLE = """- ألو، هلا. معك ورشة السيارات، سيا�
 
 
 def can_send(card: dict) -> str:
-    items = [("رمز التحقق", card.get("sms") and card["ask"] == "code"), ("رقم الحساب", card["ask"] == "money"),
+    items = [("رمز التحقق" if card["ask"] == "code" else "رسالة فيها الرمز", card.get("sms")), ("رقم الحساب", card["ask"] == "money" and not card["legit"]),
              ("الموقع", card.get("location")), ("تأكيد قصير", card["legit"])]
     return " أو ".join(label for label, allowed in items if allowed) or "ولا شي"
 

@@ -20,6 +20,9 @@ section { background: var(--card); border-radius: 18px; padding: 20px 22px 22px;
 .people small { display: block; color: var(--text); font-size: 14px; }
 .people.small b { font-size: 26px; }
 
+h3 { font-size: 16px; margin-bottom: 14px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 26px 40px; margin: 8px 0 30px; }
+
 /* Columns over time. The line above them is the highest value on the scale */
 .columns { position: relative; display: flex; height: 190px; padding-top: 24px; margin-bottom: 26px; border-bottom: 1px solid #474057; }
 .column { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
@@ -67,7 +70,7 @@ summary { cursor: pointer; font-size: 18px; min-height: 44px; }
 
 @media (max-width: 720px) {
   body { padding: 20px 12px 50px; }
-  main, .grid, .stories { grid-template-columns: minmax(0, 1fr); }
+  main, .grid, .stories, .pair { grid-template-columns: minmax(0, 1fr); }
   .people { gap: 16px 30px; }
   .people b { font-size: 32px; }
   section { padding: 18px 16px; }

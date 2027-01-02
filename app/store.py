@@ -84,6 +84,13 @@ def log(call_id: str, agent: str, kind: str, ms: int, detail: dict) -> None:
         )
 
 
+def tally(counts: dict[str, float]) -> None:
+    """Add to today's counts. They hold no names, words or ids, so they outlive the calls."""
+    with _db() as db:
+        db.executemany("INSERT INTO tally VALUES (?,?,?) ON CONFLICT(day, name) DO UPDATE SET count=count+excluded.count",
+                       [(time.strftime("%Y-%m-%d"), name, count) for name, count in counts.items()])
+
+
 def events(call_id: str) -> list[dict]:
     with _db() as db:
         rows = db.execute("SELECT * FROM events WHERE call_id=? ORDER BY id", (call_id,)).fetchall()

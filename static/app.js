@@ -1,7 +1,7 @@
 import { dismissible } from "./system.js";
 import { fitPhone } from "./kit.js";
 import { agentsApp } from "./agents.js";
-import { hour, longHour } from "./dates.js";
+import { hour, longHour, minutesLeft } from "./dates.js";
 import { LiveLine } from "./live-line.js";
 import { Phone, noticeIcon } from "./phone.js";
 import { services } from "./services.js";
@@ -134,11 +134,12 @@ function timeAgo(minutes) {
 
 async function waitForCall() {
   recharge();
+  clearTimeout(over);
   phone.data=null;
   paintClock();
   $("notices").replaceChildren();
   phone.close();
-  $("waiting").hidden = $("call-back").hidden = true;
+  $("call-back").hidden = true;
   show("lock");
   await booted;
   const live = Boolean(health.live) && !power.silent;
@@ -187,6 +188,7 @@ async function waitForCall() {
       $("name-error").textContent = error.message;
       return;
     }
+    if (OVER.test(error.message)) return restForToday(error.message, error.after);
     // A browser voice can take this call while the cloud voice rests.
     if (/^voice:/.test(error.message) && restCloudVoice(error.after)) return waitForCall();
     if (await rescue(reasonOf(error), "", error.after)) waitForCall();
@@ -195,13 +197,52 @@ async function waitForCall() {
 
 // --- Ringing ------------------------------------------------------------------------
 
+let tipCard = null;
+
+// The tips app's notification: one card on the lock screen, or a banner while an app is open. Changed words are quiet.
+function tell(state, loud = true) {
+  tipCard?.remove();
+  tipCard = null;
+  const notice = phone.tell(state);
+  if (!notice) return;
+  if (phone.view) {
+    if (loud && phone.view !== "tips") banner(notice, 6000);
+  } else tipCard = lockCard(notice, "الآن");
+  if (!loud) return tipCard?.classList.add("still");
+  if (!phone.silent) sound.chime();
+  navigator.vibrate?.(60);
+}
+
+const OVER = /^live:(day|player|network|total)$/;
+let over = 0;
+
+// No minutes are left. The phone stays open to look around in, and no call comes until they are back.
+async function restForToday(reason, after) {
+  sound.stop();
+  call = null;
+  if (!phone.data) phone.load(await api("/phone", { name }));
+  if (document.body.dataset.screen !== "lock") {
+    phone.close();
+    show("lock");
+  }
+  $("call-back").hidden = true;
+  const back = new Date(Date.now() + after * 1000);
+  const day = back.toDateString() === new Date().toDateString() ? "اليوم" : "بكرة"; // The server's midnight may not be the player's
+  tell({
+    kind: "over", why: WHY[reason], back: after ? `${day} ${longHour(back)}` : "",
+    text: `${WHY[reason]} تقدر تتفرج على الجوال، بس ما راح تجيك مكالمات${after ? ` لين ${day} ${longHour(back)}` : ""}.`,
+  });
+  clearTimeout(over);
+  if (after) over = setTimeout(() => { if (!call) waitForCall(); }, after * 1000);
+}
+
 const RINGS = 30; // Seconds before an unanswered live call is missed, and its line goes to the next player
 
 async function ring(current) {
   if (current.live && !await freeLine(current)) return;
   phone.close();
   $("banner").hidden = true;
-  $("waiting").hidden = $("call-back").hidden = true;
+  $("call-back").hidden = true;
   show("ringing");
   keepAwake();
   sound.start();
@@ -217,12 +258,18 @@ async function ring(current) {
 // Live calls share a few lines. The phone rings when one is free, and waiting costs nothing.
 async function freeLine(current) {
   while (current === call) {
-    const { place } = await api(`/calls/${current.id}/line`, {});
+    const { place, wait: minutes } = await api(`/calls/${current.id}/line`, {});
     if (current !== call) return false;
-    if (!place) return true;
-    $("waiting").textContent = place === 1 ? "الخطوط مشغولة، وأنت اللي بعدهم. خلك بالصفحة، جوالك بيدق هنا."
-      : `الخطوط مشغولة، وقدامك ${place === 2 ? "واحد" : place - 1}. خلك بالصفحة، جوالك بيدق هنا.`;
-    $("waiting").hidden = false;
+    if (!place) {
+      tell(null);
+      return true;
+    }
+    if (place !== phone.tip?.place || minutes !== phone.tip?.wait) {
+      const ahead = place === 1 ? "أنت اللي بعدهم" : `قدامك ${place === 2 ? "واحد" : place === 3 ? "اثنين" : place - 1}`;
+      // Loud when he enters the queue and when he is next. Other changes are only on the screen
+      tell({ kind: "queue", place, wait: minutes, text: `الخطوط مشغولة، و${ahead}. باقي ${minutesLeft(minutes)} تقريبًا، وجوالك بيدق هنا.` },
+        !phone.tip || place === 1 && phone.tip.place !== 1);
+    }
     keepAwake();
     await wait(3000);
   }
@@ -248,6 +295,7 @@ async function callBack() {
   try {
     await ring(current);
   } catch (error) {
+    if (OVER.test(error.message)) return restForToday(error.message, error.after);
     if (await rescue(reasonOf(error), "", error.after)) waitForCall();
   }
 }
@@ -976,6 +1024,7 @@ const phone = new Phone({
   onReturn: () => { if (call?.typing) $("type-input").focus(); },
   toast,
   getCall: () => call,
+  usage: () => fetch(`/api/usage?player=${player}`).then((response) => (response.ok ? response.json() : null), () => null),
   modes: () => ({ airplane, browserEars, canUseBrowserEars: hasBrowserEars, freeVoice, canUseFreeVoice: hasArabicVoice(), testing: Boolean(health.browserVoice), lowPower: power.manual || power.silent || power.typing }),
   setMode: (mode, on) => {
     if (mode === "airplane") setAirplane(on);

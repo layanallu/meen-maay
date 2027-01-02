@@ -5,6 +5,9 @@ which is enough because the server runs as one process.
 """
 
 import hashlib
+import heapq
+import json
+import math
 import secrets
 import time
 from dataclasses import dataclass
@@ -16,8 +19,16 @@ HOLD = 45  # Seconds a line waits for the player to answer
 GONE = 12  # Seconds without a sign before someone loses their place in the queue
 
 
+RING = 15  # Seconds a phone usually rings before the player answers
+USUAL = 180  # Seconds in a call, until enough calls have shown it
+
+
 class Full(RuntimeError):
     """No minutes left. The message says whose: total, day, player or network."""
+
+
+class Busy(RuntimeError):
+    """The last minutes are promised to calls that may not need them all, so waiting can still help."""
 
 
 @dataclass
@@ -26,6 +37,7 @@ class Seat:
     network: str
     seconds: float
     until: float
+    began: float = 0
     active: bool = False
 
 
@@ -59,8 +71,14 @@ def _held(**match) -> float:
     return sum(s.seconds for s in _seats.values() if not s.active and all(getattr(s, k) == v for k, v in match.items()))
 
 
+def _returning() -> float:
+    """The most that calls in progress can still give back."""
+    now = time.monotonic()
+    return sum(s.seconds - (now - s.began if s.active else 0) for s in _seats.values())
+
+
 def allowance(player: str, net: str) -> float:
-    """Seconds the next call may last. Raises Full when that is too short for a call."""
+    """Seconds the next call may last. Raises Full when that is too short for a call, or Busy when it may still change."""
     _tidy()
     day = today()
     left = {
@@ -71,6 +89,8 @@ def allowance(player: str, net: str) -> float:
     }
     for whose, seconds in left.items():
         if seconds < min(LEAST, config.LIVE_SECONDS):
+            if whose in {"total", "day"} and seconds + _returning() >= LEAST:
+                raise Busy(whose)
             raise Full(whose)
     return min(config.LIVE_SECONDS, *left.values())
 
@@ -89,17 +109,45 @@ def ask(call_id: str, player: str, net: str) -> int:
     if call_id in _seats:
         return 0
     _queue[call_id] = time.monotonic()
+    place, seconds = list(_queue).index(call_id) + 1, 0.0
     try:
         seconds = allowance(player, net)
+    except Busy:
+        pass
     except Full:
         _queue.pop(call_id, None)
         raise
-    place = list(_queue).index(call_id) + 1
-    if place > config.LIVE_LINES - len(_seats):
+    if not seconds or place > config.LIVE_LINES - len(_seats):
         return place
     del _queue[call_id]
     _seats[call_id] = Seat(player, net, seconds, time.monotonic() + HOLD)
     return 0
+
+
+def wait(place: int) -> int:
+    """About how many minutes until this place in the queue gets a line. An estimate, since nobody knows when a call ends."""
+    with store._db() as db:
+        row = db.execute("""SELECT COUNT(*) AS calls, AVG(seconds) AS seconds FROM (SELECT seconds FROM live_use WHERE NOT free AND seconds > 0
+                            AND call_id NOT IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 30)""",
+                         (json.dumps([call_id for call_id, seat in _seats.items() if seat.active]),)).fetchone()
+    usual = row["seconds"] if row["calls"] >= 5 else USUAL
+    now = time.monotonic()
+    # When each line comes free. A call that already went past the usual may end any moment
+    free = [max(20.0, min(usual, s.seconds) - (now - s.began)) if s.active else usual + RING for s in _seats.values()]
+    spare = config.LIVE_LINES - len(free)
+    if place > spare or not free:  # Otherwise a line is free, and he waits for the minutes of a call in progress
+        free += [0.0] * spare
+    heapq.heapify(free)
+    moment = 0.0
+    for _ in range(place):
+        moment = heapq.heappop(free)
+        heapq.heappush(free, moment + RING + usual)
+    return max(1, math.ceil(moment / 60))
+
+
+def of_player(player: str) -> dict:
+    """What one player used of today's minutes."""
+    return {"used": round(_used("day=? AND player=? AND NOT free", today(), player) / 60, 1), "of": config.LIVE_MINUTES_PLAYER}
 
 
 def begin(call_id: str) -> float | None:
@@ -108,7 +156,7 @@ def begin(call_id: str) -> float | None:
     seat = _seats.get(call_id)
     if not seat or seat.active:
         return None
-    seat.active = True
+    seat.active, seat.began = True, time.monotonic()
     with store._db() as db:
         # Written in full at once. If the server stops in the middle, the bill is guessed too high, never too low.
         db.execute("INSERT INTO live_use VALUES (?,?,?,?,?,0) ON CONFLICT(call_id) DO UPDATE SET seconds=seconds+excluded.seconds",
