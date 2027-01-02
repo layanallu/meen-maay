@@ -45,8 +45,8 @@ def network(address: str) -> str:
     return hashlib.sha256(f"{_salt['value']}{address}".encode()).hexdigest()[:16]
 
 
-def day_limit() -> float:
-    return config.LIVE_MINUTES_BIG_DAY if today() == config.LIVE_BIG_DAY else config.LIVE_MINUTES_DAY
+def day_limit(day: str = "") -> float:
+    return config.LIVE_MINUTES_BIG_DAY if (day or today()) == config.LIVE_BIG_DAY else config.LIVE_MINUTES_DAY
 
 
 def _used(where: str = "1", *values) -> float:
@@ -129,6 +129,12 @@ def release(call_id: str) -> None:
     _queue.pop(call_id, None)
     if call_id in _seats and not _seats[call_id].active:
         del _seats[call_id]
+
+
+def by_day() -> dict[str, float]:
+    """Minutes that were paid for, tests and failed calls included."""
+    with store._db() as db:
+        return {row["day"]: row["seconds"] / 60 for row in db.execute("SELECT day, SUM(seconds) AS seconds FROM live_use GROUP BY day")}
 
 
 def summary() -> dict:

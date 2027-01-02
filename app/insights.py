@@ -3,11 +3,14 @@
 Counted as things happen, by day, without names, words or ids. So they stay after the calls themselves are deleted.
 """
 
+import re
 import time
 from collections import defaultdict
 
 from . import config, live, minutes, scenarios, store
 
+_SLOT_RE = re.compile(r"\{([a-z]+)\d?\}")
+SLOTS = {"day": "يوم", "listing": "الإعلان", "item": "الشحنة"}  # Details that change with each call
 RIGHT = {"caught", "trusted_right"}
 
 
@@ -17,12 +20,18 @@ def add(name: str, count: float = 1) -> None:
                    (minutes.today(), name, count))
 
 
+def _at_hour(name: str, count: float = 1) -> None:
+    """The same count for its day and for its hour, so the host sees when people come."""
+    add(name, count)
+    add(f"hour:{time.strftime('%H')}:{name}", count)
+
+
 def visit(player: str) -> None:
     """Counts a browser once, not each time it opens the page. Two browsers of one person count as two."""
     with store._db() as db:
         new = not db.execute("SELECT 1 FROM visitors WHERE player=?", (player,)).fetchone()
         db.execute("INSERT INTO visitors VALUES (?,0,?) ON CONFLICT(player) DO UPDATE SET seen=excluded.seen", (player, time.time()))
-    add("opens")
+    _at_hour("opens")
     if new:
         add("visitors")
 
@@ -33,7 +42,7 @@ def answered(state: dict) -> None:
     with store._db() as db:
         first = db.execute("""INSERT INTO visitors VALUES (?,1,?) ON CONFLICT(player) DO UPDATE SET tried=1, seen=excluded.seen
                               WHERE NOT tried""", (state["player"], time.time())).rowcount
-    add("calls")
+    _at_hour("calls")
     if first:
         add("tried")
 
@@ -43,9 +52,9 @@ def judged(state: dict) -> None:
         return
     outcome = state["outcome"]
     add("done")
-    add("right" if outcome in RIGHT else "wrong")
+    _at_hour("right" if outcome in RIGHT else "wrong")
     add(f"outcome:{outcome}")
-    add("seconds", state.get("live_seconds") or max(t["at"] for t in state["turns"]))
+    _at_hour("seconds", state.get("live_seconds") or max(t["at"] for t in state["turns"]))
     add(f"story:{state['scenario']}:{'right' if outcome in RIGHT else 'wrong'}")
     if outcome == "fooled":
         add(f"story:{state['scenario']}:fooled")
@@ -61,28 +70,18 @@ def rated(state: dict, value: str, before: str | None) -> None:
 
 
 def summary() -> dict:
+    """Counts per day. The page adds up whichever days the host picks."""
     with store._db() as db:
         rows = db.execute("SELECT day, name, count FROM tally ORDER BY day").fetchall()
-    total, days, stories = defaultdict(float), defaultdict(lambda: defaultdict(float)), defaultdict(lambda: defaultdict(float))
+    days = defaultdict(dict)
     for row in rows:
-        total[row["name"]] += row["count"]
-        if row["name"].startswith("story:"):
-            _, story, what = row["name"].split(":")
-            stories[story][what] += row["count"]
-        else:
-            days[row["day"]][row["name"]] += row["count"]
+        days[row["day"]][row["name"]] = row["count"]
+    used = minutes.by_day()
     cards, topics = scenarios.load_all(), scenarios.topics()
-    table = []
-    for story, seen in stories.items():
-        card, played = cards.get(story), seen["right"] + seen["wrong"]
-        if card:
-            table.append({"id": story, "topic": topics[card["topic"]]["label"], "caller": card["org"], "legit": card["legit"],
-                          "goal": card["goal"], "played": played, "wrong": seen["wrong"], "fooled": seen["fooled"]})
-    # One player who fell for a story proves little, so stories played more come first among equals
-    table.sort(key=lambda s: (-(s["wrong"] / (s["played"] + 2)), -s["played"]))
-    pick = ("visitors", "tried", "opens", "calls", "done", "right", "wrong", "seconds")
     use = minutes.summary()
-    return {"total": {k: total[k] for k in pick}, "outcomes": {k: total[f"outcome:{k}"] for k in ("caught", "trusted_right", "fooled", "lucky", "wronged")},
-            "ratings": {k: total[f"rating:{k}"] for k in ("real", "almost", "fake")},
-            "days": [{"day": day, **{k: counts[k] for k in pick}} for day, counts in days.items()],
-            "stories": table, "live": use | {"on": config.LIVE_CALLS, "spent": round(use["used"] * live.PER_MINUTE, 2)}}
+    return {"today": minutes.today(),
+            "days": [{"day": day, "counts": days.get(day, {}), "used": round(used.get(day, 0), 1), "limit": minutes.day_limit(day)}
+                     for day in sorted({*days, *used})],
+            "stories": {card["id"]: {"org": card["org"], "goal": _SLOT_RE.sub(lambda m: SLOTS.get(m[1], "…"), card["goal"]), "legit": card["legit"], "topic": topics[card["topic"]]["label"]}
+                        for card in cards.values()},
+            "live": use | {"on": config.LIVE_CALLS, "price": live.PER_MINUTE, "spent": round(use["used"] * live.PER_MINUTE, 2)}}

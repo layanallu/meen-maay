@@ -71,7 +71,7 @@ LIVE_URL = os.getenv("LIVE_URL", "wss://api.openai.com/v1/live/sessions").strip(
 # 1 gives players live calls. 0 keeps the earlier way: speech to text, a text model, then a voice.
 LIVE_CALLS = os.getenv("LIVE_CALLS", "0").strip() == "1"
 LIVE_SECONDS = int(os.getenv("LIVE_SECONDS", "300"))  # The caller wraps up a minute earlier, so this cut is rarely reached
-LIVE_LINES = int(os.getenv("LIVE_LINES", "3"))  # Calls at the same moment. Others wait in a queue
+LIVE_LINES = int(os.getenv("LIVE_LINES", "5"))  # Calls at the same moment. Others wait in a queue
 # Minutes of live calls. The total covers the whole prepaid credit and never resets, so raise it after adding credit.
 LIVE_MINUTES_TOTAL = float(os.getenv("LIVE_MINUTES_TOTAL", "280"))
 LIVE_MINUTES_DAY = float(os.getenv("LIVE_MINUTES_DAY", "50"))

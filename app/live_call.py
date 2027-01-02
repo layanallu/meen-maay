@@ -37,6 +37,7 @@ STEER = {
     "hold": "يبي يقفل. جاوبه إذا سأل، وقل أهم شي عندك بجملة وحدة قصيرة. ما توقفه إلا هالمرة.",
     "drift": "سولفتوا برا الموضوع كذا مرة. جاوبه بكلمة وارجع لموضوعك.",
     "wrong_code": "الرقم اللي عطاك ما مشى معك. قل له إنه ما اشتغل، واطلب يقراه مرة ثانية من الرسالة. أنت ما تعرف الرقم الصح.",
+    "wrong_again": "عطاك رقم غلط مرة ثانية. قلها بأسلوبك، وفوّض لزميلك يرسل رمز جديد، واطلب يقراه من الرسالة الجديدة.",
 }
 CORRECT = {
     "link": "لا تذكر أي رابط أو موقع.",
@@ -189,7 +190,7 @@ class Call:
             store.save_call(state)
         self.unread.append(state["turns"][-1]["text"])
         if state.get("wrong_code"):
-            await self.steer(STEER["wrong_code"])
+            await self.steer(STEER["wrong_code"] if state["wrong_code"] == 1 else STEER["wrong_again"])
         if not self.reader or self.reader.done():
             self.reader = asyncio.create_task(self.read())
 
@@ -258,7 +259,8 @@ class Call:
         # "long" counts replies, and a live talk is full of short ones. Here the clock decides instead
         if closing and closing != "long":
             self.stuck = self.stuck or time.monotonic()
-            return await self.steer(f"{director.CLOSINGS[closing]} جملة وحدة قصيرة، بدون سؤال، وآخرها «مع السلامة». إذا رجع يسألك شي، رد عليه عادي.")
+            manners = director.MANNERS[state["card"].get("style", "person")] if closing in {"done", "got"} else ""
+            return await self.steer(f"{director.CLOSINGS[closing]} {manners} جملة وحدة قصيرة، بدون سؤال، وآخرها «مع السلامة». إذا رجع يسألك شي، رد عليه عادي.")
         self.stuck = None
         for flag in ("confirm", "hold"):
             if state.get(flag):
@@ -404,7 +406,8 @@ async def serve(socket: WebSocket, call_id: str, lock: asyncio.Lock, close_call,
                                       max_size=4_000_000, open_timeout=8, close_timeout=2) as line:
             call.line = line
             started = time.monotonic()  # From here on it may cost money
-            await line.send(json.dumps(live.start_message(call.card, state["name"], live.voice_for(call.card), True, _extra(state))))
+            await line.send(json.dumps(live.start_message(call.card, state["name"], live.voice_for(call.card), True, _extra(state),
+                                                         state.get("address", "unknown"), state.get("tactic", ""))))
             async with asyncio.timeout(10):
                 while (first := json.loads(await line.recv())).get("type") != "session.started":
                     if first.get("type") in {"error", "session.closed"}:

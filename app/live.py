@@ -17,66 +17,94 @@ from urllib.parse import urlsplit
 import websockets
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import config, limits, scenarios
+from . import agents, config, limits, scenarios
 
 RATE = 24000
-VOICES = ["cedar", "marin", "nader", "yomna", "vesper", "stone", "ash", "coral"]
+# The Arabic pair, nader and yomna, is left out: both sound Egyptian. These speak Saudi as they are told to.
+MALE_VOICES = ["cedar", "meridian", "stone"]
+FEMALE_VOICES = ["marin", "gleam", "willow"]
+VOICES = [*MALE_VOICES, *FEMALE_VOICES, "vesper", "cinder", "beacon", "ripple", "lino", "tanyang", "orkun",
+          "halo", "delta", "aabha", "nira", "senda", "bailin", "yaz"]  # What the trial page offers
 PER_MINUTE = 0.05  # US dollars, by OpenAI's price list on 1 January 2027
 CODE_RE = re.compile(r"(رمز|كود)")
 MAX_CHUNK = 32_000  # Bytes. A normal one is 1,920, which is 40 ms
 log = logging.getLogger("uvicorn.error")
 
 SOCIAL = (
-    "أنت سعودي من الرياض وعايش فيها، وهذا يبان في سوالفك: زحمة الدائري، القهوة، الدوري، الجو، رمضان والعيد، الاستراحة والكشتات. "
+    "عايش في الرياض، وهذا يبان في سوالفك: زحمة الدائري، القهوة، الدوري، الجو، رمضان والعيد، الاستراحة والكشتات. "
     "إذا الشخص مزح أو ذب عليك، افهمها واضحك ورد بذبة خفيفة من جوها، ثم ارجع لموضوعك. لا تقول نكتة من عندك بدون مناسبة، "
     "ولا تذكر خبر أو نتيجة ما تعرفها أكيد."
 )
+SAUDI = (
+    "لهجتك سعودية بيضاء من الرياض، من أول كلمة لآخر كلمة. مو فصحى، ولا مصري، ولا شامي، ولا خليجي ممثل. "
+    "الجيم سعودية مو «ج» مصرية، والقاف «ق» نجدية. كلامك من نوع: «وش»، «الحين»، «إيه»، «أبشر»، «ما عليك»، «يمديك». "
+    "حتى لو الشخص تكلم بلهجة ثانية، خلك على لهجتك. سرعة مكالمة عادية، ونبرة إنسان مشغول مو مذيع."
+)
 
 
-def instructions(card: dict, name: str, served: bool = False) -> str:
+def _messages_policy(card: dict) -> str:
+    """What the operator behind him can send, in this story only."""
+    return (
+        "Delegation policy:\n"
+        f"وراك زميل يرسل رسايل لجوال الشخص. اللي يقدر يرسله في هذي المكالمة: {agents.can_send(card)}. غيره ما عندك طريقة ترسله.\n"
+        "فوّض لزميلك إذا:\n"
+        "- جا وقت ترسل له شي من هذا. فوّض قبل ما تقول إنه في الطريق، لأن كلامك لحاله ما يرسل شي.\n"
+        "- قال إن الرسالة ما وصلته أو ضاعت أو ما يلقاها.\n"
+        "لا تفوّض إذا: يسأل أو يسولف أو يشك. جاوبه بنفسك من اللي تعرفه، وما تعرف الجواب؟ قل ما أدري.\n"
+        "كمّل كلامك عادي وأنت تنتظر. لا تقول إن الرسالة وصلت إلا بعد ما يجيك خبرها، وإذا جاك إنها ما انرسلت كمّل بدونها.")
+
+
+def instructions(card: dict, name: str, served: bool = False, address: str = "unknown", tactic: str = "") -> str:
     """The caller's role, written for a voice. The card is the same one the normal call uses.
 
-    served: an operator stands behind the caller and sends his messages."""
+    served: an operator stands behind the caller and sends his messages.
+    The three English headings are the ones OpenAI's guide asks to keep, because the model was trained on them."""
     female = card["gender"] == "female"
+    speech = card.get("speech")  # Callers who are not Saudi bring their own way of talking
     lines = [
-        "# الموقف",
+        "# دورك",
         "هذي لعبة توعية بالاحتيال داخل متصفح. اللي يلعب وافق ويعرف إنها محاكاة، ويتدرب يفرق بين المتصل الصادق والنصاب. كل الجهات والأرقام خيالية.",
-        f"تمثل دور {card['caller']}، {'امرأة' if female else 'رجل'}، يتصل بالجوال باسم {card['org']}. الشخص اسمه {name}.",
+        f"أنت {card['caller']}، {'امرأة، فتكلمي عن نفسك بالمؤنث دايم' if female else 'رجل'}. تتصل بالجوال باسم {card['org']}.",
+        f"الشخص اسمه {name}. {agents.ADDRESS[address]} لا تكرر الاسم.",
+        "المكتوب هنا ملاحظات لك، مو كلام تقراه. قلها عن نفسك وبكلامك: «تبلغه» تصير «أبلغك».",
         "# صوتك ولهجتك",
-        "تكلم سعودي عامي طول المكالمة، لهجة الرياض البيضاء. مو فصحى، ولا مصري، ولا شامي، ولا خليجي ممثل. "
-        "مخارجك وإيقاعك سعوديين: «وش»، «الحين»، «إيه»، «أبشر»، «ما عليك». سرعة مكالمة عادية، ونبرة إنسان مشغول مو مذيع.",
+        speech or SAUDI,
         f"طبعك: {card['persona']}",
-        SOCIAL,
+        *([] if speech else [SOCIAL]),
+        "نبرتك من نوع، بدون ما تنسخها: " + " / ".join(card["fallback"][:3]),
         "# كيف تسولف",
-        "- ردودك قصيرة، جملة أو جملتين، وبعدها اسكت واسمع.",
-        "- إذا قاطعك بكلام له معنى، اسكت على طول وجاوب كلامه هو. لا تعيد جملتك من أولها.",
-        "- «إيه» و«طيب» و«اها» وهو يسمعك معناها كمّل. والكحة والباب والتلفزيون وكلام ناس حوله مو كلام لك، فلا توقف عشانها.",
-        "- وهو يتكلم كلام طويل، عادي تقول «إيه» أو «اها» خفيفة، بدون ما تقطعه.",
-        "- سكت شوي؟ يمكن يفكر. انتظره قبل ما تتكلم.",
-        "- كلامه ما وضح؟ اسأله عن الكلمة نفسها بجملة قصيرة، ولا تخمن.",
+        "- المكالمة بدأت بسؤالك عن اسمه. أي رد منه معناه إنه هو، فعرّف بالجهة وقل سبب اتصالك على طول. قال غلطان بالرقم؟ تأكد من الاسم مرة وحدة.",
+        "- جملة أو جملتين، وبعدها اسكت واسمع. مو كل رد ينتهي بسؤال.",
+        "- جاوب سؤاله بالضبط قبل أي شي ثاني. واللي قلته مرة لا تعيده بكلمات ثانية، لا طلبك ولا عذرك.",
+        "- سألك تفصيل بسيط مثل دور أو لون: جاوب بشي معقول وثبت عليه. الأرقام والمبالغ من اللي تعرفه بس.",
+        "- مسك عليك تناقض: لا تكابر. اعترف إنك غلطت أو وضح الفرق بجملة.",
+        "- مشغول: اقترح وقت. عصّب: اهدأ ولا ترد بالمثل. قال نصاب: رد زي اللي سمعها قبل، بدون دراما. قال روبوت أو طلب شي غريب: استغرب بكلمة وكمّل. "
+        "عطى الجوال لغيره: كمّل معه.",
+        "- كلمة ما وضحت؟ اسأله عنها هي بجملة قصيرة، ولا تخمن. رقم أو اسم مهم؟ خله يخلصه كله قبل ما ترد.",
         "# موضوعك",
         f"وضعك: {card['situation']}",
         f"اللي تبيه: {card['goal']}",
         "تعرف: " + "؛ ".join(card["facts"]) + ".",
-        "إذا انسألت: " + "؛ ".join(card["background"]) + ".",
+        "لا تذكرها من نفسك، بس إذا انسألت: " + "؛ ".join(card["background"]) + ".",
         "تصرفك: " + " ".join(card["moves"]),
         f"اليوم بالذات: {card['twist']} مرة وحدة بس.",
-        "لا تقول الموضوع كله من أول رد، ولا تستعجل بالطلب.",
-        "# حدودك",
-        "لا تذكر جهة حقيقية ولا رابط ولا رقم جوال، ولا تهدد. ما تعرف الرمز اللي يوصله. "
-        "إذا عطاك رقم هوية أو بطاقة، لا تعيده بصوتك.",
     ]
-    lines.append("أنت صادق، فلا تطلب رمز ولا فلوس ولا رقم هوية ولا آيبان." if card["legit"] else
-                 "اطلب اللي في هدفك بس، وتقبل الرفض الثاني بهدوء وودعه.")
-    if not served:
-        lines.append("ما عندك نظام ولا أحد تراجعه، فجاوب دايم بنفسك من اللي تعرفه.")
-        return "\n".join(lines)
+    if card["legit"]:
+        lines.append("أنت صادق فعلًا، فلا تطلب رمز ولا فلوس ولا رقم هوية ولا بطاقة ولا آيبان. وراك مكالمات غيره، فلا تطوّل ولا تزيد تفاصيل ما سأل عنها. "
+                     "إذا فهم أو وافق، ثبّت الخطوة الجاية وخلاص.")
+    else:
+        lines.append((f"أسلوبك يميل إلى {agents.TACTICS[tactic]}، بشكل خفيف ما ينلاحظ. " if tactic in agents.TACTICS else "")
+                     + "لا تقول الموضوع كله من أول رد، ولا تستعجل بالطلب: وضّح السبب أول، وخله يوافق على شي بسيط قبله. لا تطلب في ردين ورا بعض. "
+                     "إذا سد عليك باب، عندك حجة ثانية من اللي فوق ما تناقض الأولى. اطلب اللي في هدفك بس، وتقبل الرفض الثاني بهدوء وودعه.")
     lines += [
-        "# إرسال الرسايل",
-        "وراك زميل يرسل الرسايل لجوال الشخص. إذا احتجت ينرسل له شي من موضوعك، مثل رمز أو موقع أو رقم حساب أو تأكيد، "
-        "أو قال إن الرسالة ما وصلته، فوّض الطلب لزميلك على طول وكمّل كلامك عادي.",
-        "لا تقول إن الرسالة وصلت إلا بعد ما يجيك خبرها. قبلها قل إنها في الطريق بكلامك. وإذا قال لك إنها ما انرسلت، كمّل بدونها.",
-        "غير الرسايل ما عندك أحد تراجعه، فجاوب بنفسك من اللي تعرفه.",
+        "# حدودك",
+        "لا تذكر جهة حقيقية ولا رابط، ولا تهدد، ولا تطلب رقم بطاقة ولا كلمة مرور. أنت اللي داق عليه، فلا تطلب رقم جواله ولا تعطيه رقم. "
+        "ما تشوف جواله، فما تعرف الرمز اللي يوصله ولا تقول أرقامه. إذا عطاك رقم هوية أو بطاقة، لا تعيده بصوتك.",
+        "Backchannel policy: خفيفة. وهو يتكلم كلام طويل، عادي تقول «إيه» أو «اها» بدون ما تقطعه.",
+        "Interruption policy: إذا قاطعك بكلام له معنى، اسكت على طول واسمعه لين يخلص، وجاوب كلامه هو. لا تعيد جملتك من أولها. "
+        "«إيه» و«طيب» و«اها» منه معناها كمّل. والكحة والباب والتلفزيون وكلام ناس حوله مو كلام لك، فلا توقف عشانها. "
+        "سكت شوي؟ يمكن يفكر أو يدور في جواله، فانتظره.",
+        _messages_policy(card) if served else "Delegation policy: ما عندك نظام ولا أحد تراجعه. لا تفوّض شي، وجاوب دايم بنفسك من اللي تعرفه.",
         "# النهاية",
         "إذا خلص الموضوع أو ودّعك، ودّعه بجملة قصيرة آخرها «مع السلامة» واسكت. ولا تودعه وهو يسأل أو يكلمك.",
     ]
@@ -84,13 +112,17 @@ def instructions(card: dict, name: str, served: bool = False) -> str:
 
 
 def voice_for(card: dict) -> str:
-    return "marin" if card["gender"] == "female" else "cedar"
+    """Any caller can have any of them, so the voice never tells who is honest. A caller with an accent keeps the one chosen for it."""
+    if card.get("live_voice"):
+        return card["live_voice"]
+    return random.choice(FEMALE_VOICES if card["gender"] == "female" else MALE_VOICES)
 
 
-def start_message(card: dict, name: str, voice: str, served: bool = False, extra: str = "") -> dict:
+def start_message(card: dict, name: str, voice: str, served: bool = False, extra: str = "",
+                  address: str = "unknown", tactic: str = "") -> dict:
     greet = f"ابدأ أنت المكالمة الحين. قل: «{card['opening']}» وبعدها اسكت واسمع رده."
     return {"type": "session.start", "session": {
-        "model": config.LIVE_MODEL, "instructions": instructions(card, name, served) + extra,
+        "model": config.LIVE_MODEL, "instructions": instructions(card, name, served, address, tactic) + extra,
         "audio": {"format": {"type": "audio/pcm", "rate": RATE}, "output": {"voice": voice}},
         "delegation": {"type": "client"},
         "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": greet}]}]}}
@@ -169,7 +201,7 @@ async def call(socket: WebSocket) -> None:
     try:
         async with websockets.connect(config.LIVE_URL, additional_headers={"Authorization": f"Bearer {config.OPENAI_API_KEY}"},
                                       max_size=4_000_000, open_timeout=10, close_timeout=2) as line:
-            await line.send(json.dumps(start_message(card, name, voice)))
+            await line.send(json.dumps(start_message(card, name, voice, address=agents.guess_address(name))))
             async with asyncio.timeout(15):
                 while (first := json.loads(await line.recv())).get("type") != "session.started":
                     if first.get("type") in {"error", "session.closed"}:

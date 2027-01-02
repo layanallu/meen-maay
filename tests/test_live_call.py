@@ -173,8 +173,11 @@ def test_a_whole_call_is_written_down_scored_and_counted(client, gpt, monkeypatc
     client.post(f"/api/calls/{call_id}/rating", json={"value": "real"})
     client.post(f"/api/calls/{call_id}/rating", json={"value": "almost"})
     seen = client.get("/api/insights").json()
-    assert seen["total"]["calls"] == seen["total"]["tried"] == seen["total"]["wrong"] == 1 and seen["ratings"] == {"real": 0, "almost": 1, "fake": 0}
-    assert seen["stories"][0]["id"] == "bank_scam" and seen["stories"][0]["fooled"] == 1
+    (day,), hour = seen["days"], time.strftime("%H")
+    counts = day["counts"]
+    assert counts["calls"] == counts["tried"] == counts["wrong"] == 1 and (counts["rating:real"], counts["rating:almost"]) == (0, 1)
+    assert counts["story:bank_scam:fooled"] == 1 and seen["stories"]["bank_scam"]["org"] == "بنك الديرة"
+    assert counts[f"hour:{hour}:calls"] == counts[f"hour:{hour}:wrong"] == 1 and day["used"] >= 0 and day["limit"] == 50
     assert 0 < seen["live"]["used"] < 0.2 and not minutes._seats
 
 
@@ -506,8 +509,8 @@ def test_the_host_sees_people_and_own_tests_are_left_out(client, gpt, monkeypatc
     call = client.post("/api/calls", json={"player": "host-browser", "name": "سارة", "host": True}).json()
     client.post(f"/api/calls/{call['id']}/answer")
     client.post(f"/api/calls/{call['id']}/end", json={"verdict": "scam"})
-    seen = client.get("/api/insights").json()["total"]
-    assert seen["visitors"] == 2 and seen["opens"] == 3 and seen["calls"] == seen["done"] == 0
+    (day,) = client.get("/api/insights").json()["days"]
+    assert day["counts"]["visitors"] == 2 and day["counts"]["opens"] == 3 and "calls" not in day["counts"] and "done" not in day["counts"]
     monkeypatch.setattr(config, "ADMIN_KEY", "secret")
     away = {"x-forwarded-for": "203.0.113.9"}
     assert client.get("/api/insights", headers=away).status_code == 403
@@ -526,13 +529,13 @@ def test_old_calls_go_and_the_counts_stay(client, gpt):
     store.forget(7)
     with store._db() as db:
         rows = db.execute("SELECT player, network, seconds FROM live_use").fetchall()
-    assert [tuple(r) for r in rows] == [(None, None, 60)] and insights.summary()["total"]["visitors"] == 1
+    assert [tuple(r) for r in rows] == [(None, None, 60)] and insights.summary()["days"][-1]["counts"]["visitors"] == 1
 
 
 def test_every_story_has_a_served_role_without_its_code():
     for card_id in scenarios.load_all():
         card = scenarios.cast(card_id, "سارة")
-        text = live.instructions(card, "سارة", True) + live_call._extra({"card": card})
+        text = live.instructions(card, "سارة", True, "female", "urgency") + live_call._extra({"card": card})
         assert "{" not in text and len(text) < 8000 and (not card.get("code") or card["code"] not in text)
 
 
@@ -546,3 +549,28 @@ def test_one_openai_key_can_run_the_other_agents():
     payload = llm._payload(config.PROVIDERS["openai"], [], 100, 0.5, [{"type": "function"}])
     assert payload["max_completion_tokens"] == 100 and payload["reasoning_effort"] == "none" and payload["tools"]
     assert "max_tokens" not in payload and "temperature" not in payload
+
+
+def test_the_live_caller_knows_what_the_written_one_knows():
+    """Nothing the written caller is told may get lost on the way to the live one."""
+    card = scenarios.cast("bank_scam", "ليان") | {"gender": "female"}
+    text = live.instructions(card, "ليان", True, "female", "authority")
+    for part in (agents.ADDRESS["female"], agents.TACTICS["authority"], "بالمؤنث دايم", agents.can_send(card), card["persona"], card["situation"],
+                 card["goal"], *card["facts"], *card["background"], *card["moves"]):
+        assert part in text
+    assert all(f"{name} policy:" in text for name in ("Backchannel", "Interruption", "Delegation"))
+    # An honest caller is told never to ask, and has no scammer's manner
+    honest = live.instructions(scenarios.cast("bank_real", "ليان"), "ليان", True, "female", "honest")
+    assert "أنت صادق فعلًا" in honest and "أسلوبك يميل" not in honest
+
+
+def test_rafiq_talks_like_himself():
+    card = scenarios.cast("delivery_real", "ليان")
+    for text in (live.instructions(card, "ليان", True), agents._caller_prompt({"name": "ليان", "turns": []}, card)):
+        assert "عربيتك مكسرة" in text and live.SAUDI not in text and "لهجة سعودية بيضاء" not in text
+    assert live.voice_for(card) == "cedar" and live.SAUDI in live.instructions(scenarios.cast("bank_real", "ليان"), "ليان")
+
+
+def test_no_caller_gets_an_egyptian_voice():
+    used = {live.voice_for(scenarios.cast(card_id, "ليان")) for card_id in scenarios.load_all() for _ in range(4)}
+    assert not used & {"nader", "yomna"} and len(used) > 2

@@ -14,7 +14,7 @@ _recent: dict[str, deque] = {}
 MAX_TRACKED = 5000
 
 # Styles are set from code all over the interface. Scripts come only from this server.
-_POLICY = ("default-src 'self'; script-src 'self'{inline}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
            "media-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 
 
@@ -68,8 +68,7 @@ async def protect(request: Request, call_next) -> Response:
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
     if not path.startswith(("/docs", "/redoc")):
-        # The dashboard keeps its script inside the page
-        response.headers["Content-Security-Policy"] = _POLICY.format(inline=" 'unsafe-inline'" if path == "/dashboard.html" else "")
+        response.headers["Content-Security-Policy"] = _POLICY
     if not path.startswith("/api/"):
         # Checked again on every visit, so an update never mixes old and new files
         response.headers["Cache-Control"] = "no-cache"
