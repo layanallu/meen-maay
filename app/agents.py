@@ -606,8 +606,20 @@ def _default_report(state: dict, card: dict) -> dict:
                   if t["who"] == "caller" and re.search(r"(رمز|هوية|آيبان|عربون|تحول|التطبيق|مقابلة|أدفع|شفها)", t["text"])), None)
     if quote:
         return {"quote": quote, "why": card["giveaway"], "tip": card["lesson"]}
+    if not _too_short(state):
+        # A real conversation that never came to the request. Saying that it ended early would be untrue
+        sent = card["ask"] == "code" and not card["legit"] and any(e["kind"] == "sms" for e in store.events(state["id"]))
+        why = card["giveaway"] if card["legit"] else (
+            "ما طلب منك شي صريح، بس الرمز اللي وصلك هو اللي كان يبيه." if sent else "ما وصل لطلبه في هذي المكالمة، وطلبه هو اللي يكشف حقيقته.")
+        return {"quote": max(_sentences(state), key=len), "why": why, "tip": card["lesson"]}
     return {"quote": state["turns"][0]["text"], "tip": card["lesson"],
             "why": "انتهت المكالمة قبل ما يوضح طلبه، وطلبه هو اللي يكشف حقيقته."}
+
+
+def _sentences(state: dict) -> list[str]:
+    """Everything the caller said, one sentence at a time. Greetings of a word or two only when there is nothing else."""
+    said = [s.strip() for t in state["turns"] if t["who"] == "caller" for s in re.findall(r"[^.؟!]+[.؟!]*", t["text"]) if s.strip()]
+    return [s for s in said if len(s.split()) > 2] or said or [state["turns"][0]["text"]]
 
 
 def _exact_quote(quote: str, state: dict) -> str:
@@ -632,23 +644,31 @@ async def write_report(state: dict) -> dict:
         lessons = []
     lessons = lessons if isinstance(lessons, list) else [lessons]
     truth = "المتصل كان صادقًا" if card["legit"] else "المتصل كان نصابًا"
+    sentences = _sentences(state)
     prompt = (
         f"انتهت مكالمة تدريب. {truth}. العلامة الأساسية: {card['giveaway']}\n"
         f"الدرس المعتمد: {card['lesson']}\n"
         "دروس قريبة من مكتبة التوعية:\n" + "\n".join(f"- {n['title']}: {n['text']}" for n in lessons) + "\n\n"
         f"{transcript(state)}\n\n"
-        "اختر أوضح جملة قالها المتصل تكشف حقيقته، وانسخها حرفيًا.\n"
+        "جمل المتصل مرقمة:\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(sentences, 1)) + "\n\n"
+        "اختر رقم أوضح جملة تكشف حقيقته. إذا ما فيها ولا جملة تكشفه، الرقم 0.\n"
+        "اكتب عن اللي انقال فعلًا في المكالمة بس. العلامة الأساسية ممكن ما انقالت فيها.\n"
         "اكتب زي ما تقولها لأختك: جمل قصيرة وكلمات يومية، بدون لوم ولا تشبيهات ولا كلام توعية رسمي.\n"
         + ("المتصل صادق، فلا تصور أي تصرف منه كأنه مريب، والنصيحة تكون عن كيف يتطمن الواحد.\n" if card["legit"] else "")
         + "النصيحة من الدرس المعتمد، لا تخترع نصيحة ثانية.\n"
         "why أقل من 15 كلمة، وtip أقل من 18 كلمة وفيها فعل واضح يسويه الشخص.\n"
-        'رد بـ JSON فقط: {"quote":"جملة المتصل حرفيًا","why":"ليش هذي الجملة مهمة، جملة وحدة",'
+        'رد بـ JSON فقط: {"line":رقم الجملة,"why":"ليش هذي الجملة مهمة، جملة وحدة",'
         '"tip":"نصيحة عملية وحدة مبنية على الدروس وعلى اللي صار في هذي المكالمة"}')
     if state.get("review_note"):
         prompt += f"\n\nالمراجع رفض النسخة السابقة: {state['review_note']}"
     try:
         data = parse_json(await chat(state, "watcher", [{"role": "user", "content": prompt}],
                                      300, 0.3, limit=6))
+        line = data.get("line")
+        if line == 0 and line is not False:
+            return {"report": _default_report(state, card)}
+        if isinstance(line, int) and 0 < line <= len(sentences):
+            data["quote"] = sentences[line - 1]
         report = {k: str(data.get(k, "")).strip()[:300] for k in ("quote", "why", "tip")}
         return {"report": report | {"quote": _exact_quote(report["quote"], state)}}
     except LLMError:

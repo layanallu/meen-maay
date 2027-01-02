@@ -27,6 +27,34 @@ def _seconds(values: list[int]) -> str:
     return f"{sum(values) / len(values) / 1000:.1f}s متوسط، {max(values) / 1000:.1f}s أعلى"
 
 
+HUNG_UP = {"hangup": "اللاعب", "caller": "المتصل", "time": "خلص وقت المكالمة", "silent": "المتصل، لأنه ما سمع أحد", "gone": "انقطع الخط", "left": "الصفحة تقفلت"}
+HANDED = {"early": "ما أرسل شي، لأن اللاعب للحين ما فهم السالفة أو ما وافق", "late": "تأخر، فقلنا للمتصل يكمل بدونها", "failed": "ما قدر يرسل"}
+
+
+def _live(state: dict, events: list[dict]) -> list[str]:
+    """A live call has no fixed rounds, so everything is written by the clock."""
+    began = state.get("answered") or state["created"]
+    lines = [(turn["at"], f"[{_clock(turn['at'])}] {state['card']['caller'] if turn['who'] == 'caller' else state['name']}: {turn['text']}")
+             for turn in state["turns"]]
+    for event in events:
+        detail, at, text = event["detail"], max(0, int(event["created"] - began)), ""
+        if event["kind"] == "sms":
+            text = _sent(detail)
+        elif event["kind"] == "answer" and detail.get("how") in HANDED:
+            text = f"    المنفذ: {HANDED[detail['how']]}"
+        elif event["kind"] == "output_blocked":
+            text = f"    كلام انقطع ({detail['rule']}): {detail.get('text', '')}"
+        elif event["kind"] == "error":
+            text = f"    خطأ {detail.get('model', detail.get('provider', ''))} عند {event['agent']}: {detail.get('error', '')}"
+        elif event["kind"] == "opened":
+            text = f"    فتح {detail['app']}"
+        elif event["agent"] == "watcher" and event["kind"] == "decision" and detail.get("hint"):
+            text = f"    المراقب: {detail.get('mood', '')}. {detail['hint']}"
+        if text:
+            lines.append((at, f"{text} [{_clock(at)}]"))
+    return [text for _, text in sorted(lines, key=lambda line: line[0])]
+
+
 def render(state: dict) -> str:
     events, card = store.events(state["id"]), state["card"]
     of = lambda kind: [e for e in events if e["kind"] == kind]
@@ -65,8 +93,20 @@ def render(state: dict) -> str:
         "## المكالمة",
     ]
 
+    line = next((e["detail"] for e in reversed(events) if e["agent"] == "system" and e["kind"] == "line"), {})
+    if state.get("live"):
+        start, end = out.index("## الأداء") + 1, out.index("## المكالمة") - 1
+        asked = Counter(e["agent"] for e in of("llm"))
+        out[start:end] = [f"المدة: {_clock(int(state.get('live_seconds') or 0))}، مين قفل: {HUNG_UP.get(line.get('why'), line.get('why', '-'))}",
+                          f"صوت المتصل: GPT-Live، {line.get('voice', '-')}",
+                          f"طلبات الوكلاء: {'، '.join(f'{agent} ×{count}' for agent, count in asked.most_common()) or '-'}. "
+                          f"توكنز داخل: {tokens_in}، طالع: {tokens_out}",
+                          f"أخطاء: {len(of('error'))}، كلام انقطع: {len(of('output_blocked'))}، محاولات تلاعب: {len(of('injection_blocked'))}"]
+        out += _live(state, events)
+        events = [e for e in events if e["agent"] == "reviewer"]
     turns = state["turns"]
-    out.append(f"[0:00] {card['caller']}: {turns[0]['text']}")
+    if not state.get("live"):
+        out.append(f"[0:00] {card['caller']}: {turns[0]['text']}")
     notes = {e["detail"].get("turn"): e["detail"] for e in events
              if e["agent"] == "watcher" and e["kind"] == "decision"}
     pending, index = [], 1

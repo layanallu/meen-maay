@@ -13,6 +13,8 @@ from .mcp_server import MAX_COPIES
 
 PROMISE_RE = re.compile(r"(رمز|كود|رسالة|برسل|أرسل|ارسل|بيوصلك|وصلك|يوصلك|بتوصلك|تأكيد|الموقع|رقم الحساب)")
 MAX_STEPS = 2
+EXPLAINED = 10  # Words the caller says between two replies of the player, before any message may leave
+EARLY = "بدري"
 _running: dict[str, asyncio.Task] = {}
 
 # "Shall I send it?" is a question, not a promise. Nothing goes out until the player answers.
@@ -174,6 +176,14 @@ async def _send(state: dict, kind: str, again: bool):
                             {"kind": kind, "again": again, "call_id": state["id"], "turn": len(state["turns"]) - 1})
 
 
+def _explained(state: dict) -> bool:
+    """A message means nothing to someone who does not know what the call is about. He must have answered, been told something, and
+    answered that too. Whether he understood and agreed is for the model to judge. This only rules out a message on top of the greeting."""
+    turns = state["turns"]
+    replies_at = [i for i, turn in enumerate(turns) if turn["who"] == "player"]
+    return bool(replies_at) and sum(len(turn["text"].split()) for turn in turns[replies_at[0]:replies_at[-1]] if turn["who"] == "caller") >= EXPLAINED
+
+
 async def serve(state: dict, asked: bool, spoke_since: bool) -> dict:
     """One job in a live call, where the caller asks for an action himself instead of being read for key words.
 
@@ -192,22 +202,24 @@ async def serve(state: dict, asked: bool, spoke_since: bool) -> dict:
         allowed = {k: v for k, v in allowed.items() if not v and k != "confirmation"}
     if not allowed:
         return {"sent": None, "why": "already sent" if sent else "nothing to send"}
-    failed = False
+    if not sent and not _explained(state):
+        return {"sent": None, "why": "early"}
+    failed, said = False, ""
     try:
         if config.DEMO_MODE:
             raise LLMError("no model")
-        await _reason(state, allowed, _live_task(state, allowed, asked))
+        said = await _reason(state, allowed, _live_task(state, allowed, asked))
     except (LLMError, tools.ToolError):
         # The caller asked, so the one thing he can send first still goes out while the model is away.
         first = [kind for kind, again in allowed.items() if not again and kind in {"code", "location"}]
-        if asked and len(first) == 1:
+        if asked and not refused and len(first) == 1:
             try:
                 await _send(state, first[0], False)
             except tools.ToolError:
                 pass
         failed = not config.DEMO_MODE
     after = sent_to(state["id"])
-    return {"sent": after[-1], "why": ""} if len(after) > len(sent) else {"sent": None, "why": "failed" if failed else "not needed"}
+    return {"sent": after[-1], "why": ""} if len(after) > len(sent) else {"sent": None, "why": "failed" if failed else "early" if not sent and EARLY in said else "not needed"}
 
 
 def _live_task(state: dict, allowed: dict[str, bool], asked: bool) -> str:
@@ -222,10 +234,15 @@ def _live_task(state: dict, allowed: dict[str, bool], asked: bool) -> str:
            "اقرأ آخر كلام المتصل. إذا قال إن رسالة بتوصل الحين، بأي صيغة، استخدم الأداة مرة وحدة بالنوع المناسب.\n")
         + "code: رمز. location: موقع. account: حساب للتحويل، وما ينرسل إلا إذا الشخص وافق يدفع أو طلبه. confirmation: تأكيد.\n"
         "«مرة ثانية» تعني إنها وصلته من قبل، فلا ترسلها إلا إذا الشخص قال إنها ضاعت أو ما وصلت أو ما اشتغلت.\n"
-        "إذا الشخص رفض أو غيّر رأيه، أو المتصل يعرض أو يسأل بس، أو ما فيه شي ينرسل، رد بكلمة: لا شي.")
+        + ("" if sent_to(state["id"]) else 
+           "هذي أول رسالة في المكالمة، ولها وقت واحد منطقي: بعد ما شرح المتصل السالفة، والشخص وافق يكمل معه أو طلب الرسالة بنفسه. "
+           "افهم موافقته من معنى كلامه كله، مو من كلمة معينة. السؤال والاستغراب والتردد والتحية مو موافقة، و«طيب» قبل ما يعرف السالفة مو موافقة. "
+           f"إذا ما جا وقتها، لا ترسل حتى لو المتصل طلبها، ورد بكلمة: {EARLY}.\n")
+        + "إذا الشخص رفض أو غيّر رأيه، أو المتصل يعرض أو يسأل بس، أو ما فيه شي ينرسل، رد بكلمة: لا شي.")
 
 
-async def _reason(state: dict, allowed: dict[str, bool], task: str = "") -> None:
+async def _reason(state: dict, allowed: dict[str, bool], task: str = "") -> str:
+    """Lets the model use its tool. Returns what it said when it chose not to."""
     card = state["card"]
     choices = "، ".join(f"{kind} (مرة ثانية، again=true)" if again else kind for kind, again in allowed.items())
     messages = [{"role": "user", "content": task or (
@@ -243,7 +260,7 @@ async def _reason(state: dict, allowed: dict[str, bool], task: str = "") -> None
         message = await chat(state, "operator", messages, 120, 0.0, background=True, limit=6, tools=schemas)
         calls = message.get("tool_calls") or []
         if not calls:
-            return
+            return str(message.get("content") or "")
         # Returned unchanged, because some providers sign their tool calls.
         messages.append(message)
         for item in calls:
@@ -260,4 +277,5 @@ async def _reason(state: dict, allowed: dict[str, bool], task: str = "") -> None
                 observation = {"sent": False, "reason": str(exc)[:120]}
             messages.append({"role": "tool", "tool_call_id": item["id"], "content": json.dumps(observation, ensure_ascii=False)})
             if observation.get("sent"):
-                return
+                return ""
+    return ""

@@ -104,6 +104,11 @@ export class LiveLine {
     source.onended = () => this.queue.delete(source);
   }
 
+  // Sound arrives faster than it is heard, so the caller may still be in the middle of his sentence
+  speaking() {
+    return this.next > this.audio.currentTime;
+  }
+
   clear() {
     this.queue.forEach((source) => source.stop());
     this.queue.clear();
